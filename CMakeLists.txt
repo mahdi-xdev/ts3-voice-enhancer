@@ -4,8 +4,8 @@ cmake_policy(SET CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 project(ts3_voice_enhancer
-    VERSION 1.0.0
-    DESCRIPTION "Strictly native C++17 real-time per-user voice clarity, leveling and limiter plugin for TeamSpeak 3 (API 26)"
+    VERSION 1.1.0
+    DESCRIPTION "Strictly native C++17 studio voice clarity, spectral denoise, leveling & dynamics plugin for TeamSpeak 3 (API 26)"
     LANGUAGES CXX
 )
 

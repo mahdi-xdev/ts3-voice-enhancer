@@ -11,7 +11,8 @@
 
 namespace ts3ve {
 
-// Strictly native Win32 Per-Monitor-DPI-aware settings & live meter window.
+// Strictly native Win32 Per-Monitor-DPI-aware studio console.
+// Dual mode: Incoming Per-User DSP + Outgoing Microphone Broadcast Chain.
 // Zero external UI frameworks; double-buffered GDI meters refreshed via WM_TIMER.
 class SettingsWindow {
 public:
@@ -29,6 +30,11 @@ public:
     HWND Handle() const noexcept { return hwnd_; }
 
 private:
+    enum class ViewMode {
+        IncomingUsers,
+        MyMicrophone,
+    };
+
     struct ListRow {
         bool isGlobal = false;
         std::string uid;
@@ -61,6 +67,7 @@ private:
     void CreateFonts();
     void DestroyFonts();
 
+    void SwitchMode(ViewMode mode);
     void PopulateUserList(const std::string& preferredUid);
     void LoadInspectorFromSelection();
     void UpdateInspectorControls(const dsp::EnhancerParams& p);
@@ -68,6 +75,7 @@ private:
     dsp::EnhancerParams ReadParamsFromControls(dsp::PresetId presetOverride) const;
     void ApplyCurrentParams(bool persist, bool forceCustomPreset);
     void UpdateHeaderButtons();
+    void UpdateMicInfoCard();
     void UpdateStatusText(const wchar_t* text);
     void HandleMeterTimer();
 
@@ -84,26 +92,39 @@ private:
     HFONT fontBold_ = nullptr;
     HFONT fontSmall_ = nullptr;
     HBRUSH bgBrush_ = nullptr;
+    HBRUSH cardBrush_ = nullptr;
 
-    // Header controls
+    // Header & mode selector
     HWND headerSubHwnd_ = nullptr;
     HWND globalEnableChk_ = nullptr;
     HWND globalBypassBtn_ = nullptr;
+    HWND modeIncomingBtn_ = nullptr;
+    HWND modeMicBtn_ = nullptr;
 
-    // Left panel
+    // Left panel: Incoming mode
+    HWND listLabelHwnd_ = nullptr;
     HWND userListHwnd_ = nullptr;
     HWND resetUserBtn_ = nullptr;
     HWND refreshBtn_ = nullptr;
 
-    // Right panel
+    // Left panel: My Microphone mode
+    HWND micCardTitleHwnd_ = nullptr;
+    HWND micTipHwnd_ = nullptr;
+    HWND micCalibBtn_ = nullptr;
+    HWND micFloorHwnd_ = nullptr;
+
+    // Right panel: shared studio inspector
     HWND inspectorTitleHwnd_ = nullptr;
     HWND presetCombo_ = nullptr;
     HWND chkEnabled_ = nullptr;
     HWND chkBypass_ = nullptr;
     HWND chkHpf_ = nullptr;
-    HWND chkLpf_ = nullptr;
+    HWND chkDenoise_ = nullptr;
     HWND chkGate_ = nullptr;
+    HWND chkLpf_ = nullptr;
+    HWND chkDeEsser_ = nullptr;
     HWND chkAgc_ = nullptr;
+    HWND chkComp_ = nullptr;
     HWND chkLimiter_ = nullptr;
     HWND meterBoxHwnd_ = nullptr;
     HWND saveBtn_ = nullptr;
@@ -114,6 +135,7 @@ private:
     std::vector<ListRow> rows_;
     RegistrySnapshot snapshot_{};
 
+    ViewMode mode_ = ViewMode::IncomingUsers;
     int selectedRow_ = 0; // 0 = Global Defaults
     dsp::EnhancerParams editingParams_{};
     bool updatingControls_ = false;
