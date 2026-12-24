@@ -6,6 +6,7 @@
 #include "dsp/DspTypes.h"
 #include "dsp/NoiseGate.h"
 #include "dsp/SoftLimiter.h"
+#include "dsp/SpectralDenoiser.h"
 #include "dsp/VoiceCompressor.h"
 
 #include <cstdint>
@@ -39,6 +40,10 @@ public:
     MeterSnapshot GetMeters() const noexcept { return meters_.Snapshot(); }
     void ResetMeters() noexcept { meters_.Reset(); }
 
+    // Trigger manual ambient room-noise learning (e.g., 2 seconds for outgoing mic).
+    void BeginNoiseCalibration(int sampleFrames) noexcept { denoiser_.BeginCalibration(sampleFrames); }
+    bool IsCalibratingNoise() const noexcept { return denoiser_.IsCalibrating(); }
+
 private:
     void ApplyParamsIfChanged(const EnhancerParams& params) noexcept;
 
@@ -55,6 +60,7 @@ private:
     BiquadFilter deMud_;
     BiquadFilter clarity_;
     BiquadFilter lpf_;
+    SpectralDenoiser denoiser_;
     NoiseGate gate_;
     DeEsser deEsser_;
     AutoLeveler autoLeveler_;

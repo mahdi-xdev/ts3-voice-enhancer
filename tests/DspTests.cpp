@@ -3,6 +3,7 @@
 #include "dsp/DspPresets.h"
 #include "dsp/NoiseGate.h"
 #include "dsp/SoftLimiter.h"
+#include "dsp/SpectralDenoiser.h"
 #include "dsp/StreamPool.h"
 #include "dsp/VoiceChain.h"
 #include "dsp/VoiceCompressor.h"
@@ -222,6 +223,121 @@ void TestStudioModules() {
     Check(chain.GetMeters().outputRmsDb > -30.0f, "Broadcast chain should produce healthy speech level");
 }
 
+void TestSpectralDenoiser() {
+    // 1. Exact unity overlap-add reconstruction (latency = kFftSize = 512 samples).
+    {
+        SpectralDenoiser dn;
+        dn.SetUnityTestMode(true);
+        constexpr int kTotal = 4096;
+        std::vector<float> in(kTotal), out(kTotal);
+        for (int i = 0; i < kTotal; ++i) {
+            const float t = static_cast<float>(i) / 48000.0f;
+            in[static_cast<std::size_t>(i)] =
+                0.35f * std::sin(2.0f * kPi * 320.0f * t)
+                + 0.20f * std::sin(2.0f * kPi * 1450.0f * t)
+                + 0.10f * std::cos(2.0f * kPi * 4200.0f * t);
+            float s = in[static_cast<std::size_t>(i)];
+            dn.ProcessFrame(&s, 1);
+            out[static_cast<std::size_t>(i)] = s;
+        }
+        float maxErr = 0.0f;
+        for (int i = 1024; i < kTotal; ++i) {
+            const float err = std::abs(out[static_cast<std::size_t>(i)] - in[static_cast<std::size_t>(i - static_cast<int>(SpectralDenoiser::kFftSize))]);
+            maxErr = std::max(maxErr, err);
+        }
+        Check(maxErr < 1.0e-4f, "SpectralDenoiser unity COLA reconstruction error must be < 1e-4");
+    }
+
+    // 2. Stationary broadband noise suppression + speech preservation.
+    {
+        SpectralDenoiser dn;
+        dn.Configure(48000.0, 0.80f, -18.0f);
+
+        // Deterministic LCG white noise generator (no <random> overhead).
+        std::uint32_t rng = 0x12345678u;
+        auto nextNoise = [&]() -> float {
+            rng = rng * 1664525u + 1013904223u;
+            const float u = static_cast<float>(rng >> 8) / static_cast<float>(1u << 24);
+            return (u * 2.0f - 1.0f);
+        };
+
+        constexpr float kNoiseAmp = 0.05f;   // ~ -26 dBFS peak, -30.8 dBFS RMS
+        constexpr float kSpeechAmp = 0.30f;  // ~ -10.5 dBFS peak
+        constexpr int kNoiseWarmup = 24000;  // 0.5 s noise only (auto-learns floor)
+        constexpr int kSpeechLen = 24000;    // 0.5 s speech + noise
+        constexpr int kNoiseTail = 24000;    // 0.5 s noise only again
+        constexpr int kTotal = kNoiseWarmup + kSpeechLen + kNoiseTail;
+
+        std::vector<float> in(kTotal), out(kTotal);
+        for (int i = 0; i < kTotal; ++i) {
+            const float t = static_cast<float>(i) / 48000.0f;
+            float x = kNoiseAmp * nextNoise();
+            if (i >= kNoiseWarmup && i < kNoiseWarmup + kSpeechLen) {
+                x += kSpeechAmp * (0.6f * std::sin(2.0f * kPi * 240.0f * t)
+                                 + 0.3f * std::sin(2.0f * kPi * 720.0f * t)
+                                 + 0.1f * std::sin(2.0f * kPi * 2100.0f * t));
+            }
+            in[static_cast<std::size_t>(i)] = x;
+            float s = x;
+            dn.ProcessFrame(&s, 1);
+            out[static_cast<std::size_t>(i)] = s;
+        }
+
+        const float inNoiseDb = LinearToDb(ComputeRms(in, kNoiseWarmup + kSpeechLen + 4096));
+        const float outNoiseDb = LinearToDb(ComputeRms(out, kNoiseWarmup + kSpeechLen + 4096));
+        const float noiseDropDb = inNoiseDb - outNoiseDb;
+
+        // Measure speech segment RMS (shifted by 512-sample latency).
+        double inSpSum = 0.0, outSpSum = 0.0;
+        for (int i = kNoiseWarmup + 4096; i < kNoiseWarmup + kSpeechLen - 1024; ++i) {
+            const float xi = in[static_cast<std::size_t>(i)];
+            const float xo = out[static_cast<std::size_t>(i + 512)];
+            inSpSum += xi * xi;
+            outSpSum += xo * xo;
+        }
+        const float speechLossDb = LinearToDb(static_cast<float>(std::sqrt(outSpSum)))
+                                 - LinearToDb(static_cast<float>(std::sqrt(inSpSum)));
+        std::printf("INFO: SpectralDenoiser noiseDrop=%.2f dB, speechDelta=%.2f dB, estFloor=%.1f dBFS\n",
+                    noiseDropDb, speechLossDb, dn.NoiseFloorDbfs());
+        std::fflush(stdout);
+
+        Check(noiseDropDb >= 8.0f, "SpectralDenoiser should suppress stationary noise by >= 8 dB");
+        Check(speechLossDb > -3.0f, "SpectralDenoiser must preserve speech energy within 3 dB");
+    }
+
+    // 3. Manual calibration countdown sanity.
+    {
+        SpectralDenoiser dn;
+        dn.BeginCalibration(2048);
+        Check(dn.IsCalibrating(), "BeginCalibration should mark calibrating active");
+        float s = 0.01f;
+        for (int i = 0; i < 3000; ++i) {
+            dn.ProcessFrame(&s, 1);
+        }
+        Check(!dn.IsCalibrating(), "Calibration should finish after requested frames");
+    }
+
+    // 4. Full Broadcast (FFT Denoise + Gate + De-Esser + AGC + Compressor + Lookahead) benchmark.
+    {
+        VoiceChain chain(48000.0);
+        EnhancerParams bp = GetPresetParams(PresetId::Broadcast);
+        std::vector<std::int16_t> buf(960);
+        for (int i = 0; i < 960; ++i) {
+            buf[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(4500.0f * std::sin(2.0f * kPi * 300.0f * i / 48000.0f));
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 1000; ++i) {
+            auto copy = buf;
+            chain.ProcessPcm16(copy.data(), 960, 1, bp, static_cast<std::uint64_t>(i * 20));
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        std::printf("INFO: Full Broadcast chain (FFT Denoise ON, 20s audio) in %.2f ms (%.3f%% of 1 core)\n",
+                    ms, (ms / 20000.0) * 100.0);
+        Check(ms < 4000.0, "Full Broadcast chain must stay well below real-time budget");
+    }
+}
+
 void TestVoiceChainSafetyAndModes() {
     VoiceChain chain(48000.0);
     EnhancerParams params = GetPresetParams(PresetId::Clarity);
@@ -338,6 +454,7 @@ int main() {
     TestAutoLeveler();
     TestSoftLimiter();
     TestStudioModules();
+    TestSpectralDenoiser();
     TestVoiceChainSafetyAndModes();
     TestStreamPoolConcurrencyAndBenchmark();
 

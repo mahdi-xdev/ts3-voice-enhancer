@@ -4,9 +4,11 @@
 
 namespace ts3ve::dsp {
 
-StreamPool::StreamPool(double sampleRate) noexcept
-    : sampleRate_(sampleRate), outgoingChain_(sampleRate) {
-    for (auto& slot : slots_) {
+StreamPool::StreamPool(double sampleRate)
+    : sampleRate_(sampleRate),
+      slots_(std::make_unique<std::array<StreamSlot, kMaxStreamSlots>>()),
+      outgoingChain_(sampleRate) {
+    for (auto& slot : *slots_) {
         slot.chain.SetSampleRate(sampleRate);
         slot.params = GetPresetParams(PresetId::Natural);
         slot.cachedParams = slot.params;
@@ -64,7 +66,7 @@ int StreamPool::BindOrUpdateSlot(std::uint64_t schId,
 
     // Update existing slot first.
     for (std::size_t i = 0; i < kMaxStreamSlots; ++i) {
-        auto& slot = slots_[i];
+        auto& slot = (*slots_)[i];
         if (slot.active.load(std::memory_order_relaxed)
             && slot.schId == schId && slot.clientId == clientId) {
             WriteSlotParamsLocked(slot, params);
@@ -77,7 +79,7 @@ int StreamPool::BindOrUpdateSlot(std::uint64_t schId,
 
     // Allocate first free slot.
     for (std::size_t i = 0; i < kMaxStreamSlots; ++i) {
-        auto& slot = slots_[i];
+        auto& slot = (*slots_)[i];
         if (!slot.active.load(std::memory_order_relaxed)) {
             WriteSlotBindingLocked(slot, schId, clientId, params, true, true);
             return static_cast<int>(i);
@@ -92,7 +94,7 @@ bool StreamPool::UpdateSlotParams(int slotIndex, const EnhancerParams& params) {
         return false;
     }
     std::lock_guard<std::mutex> lock(controlMutex_);
-    auto& slot = slots_[static_cast<std::size_t>(slotIndex)];
+    auto& slot = (*slots_)[static_cast<std::size_t>(slotIndex)];
     if (!slot.active.load(std::memory_order_relaxed)) {
         return false;
     }
@@ -102,7 +104,7 @@ bool StreamPool::UpdateSlotParams(int slotIndex, const EnhancerParams& params) {
 
 void StreamPool::UnbindSlot(std::uint64_t schId, std::uint16_t clientId) {
     std::lock_guard<std::mutex> lock(controlMutex_);
-    for (auto& slot : slots_) {
+    for (auto& slot : *slots_) {
         if (slot.active.load(std::memory_order_relaxed)
             && slot.schId == schId && slot.clientId == clientId) {
             WriteSlotBindingLocked(slot, 0, 0, GetPresetParams(PresetId::Natural), false, true);
@@ -113,7 +115,7 @@ void StreamPool::UnbindSlot(std::uint64_t schId, std::uint16_t clientId) {
 
 void StreamPool::UnbindServer(std::uint64_t schId) {
     std::lock_guard<std::mutex> lock(controlMutex_);
-    for (auto& slot : slots_) {
+    for (auto& slot : *slots_) {
         if (slot.active.load(std::memory_order_relaxed) && slot.schId == schId) {
             WriteSlotBindingLocked(slot, 0, 0, GetPresetParams(PresetId::Natural), false, true);
             slot.chain.ResetMeters();
@@ -123,7 +125,7 @@ void StreamPool::UnbindServer(std::uint64_t schId) {
 
 void StreamPool::UnbindAll() {
     std::lock_guard<std::mutex> lock(controlMutex_);
-    for (auto& slot : slots_) {
+    for (auto& slot : *slots_) {
         if (slot.active.load(std::memory_order_relaxed)) {
             WriteSlotBindingLocked(slot, 0, 0, GetPresetParams(PresetId::Natural), false, true);
             slot.chain.ResetMeters();
@@ -134,7 +136,7 @@ void StreamPool::UnbindAll() {
 int StreamPool::FindSlotIndex(std::uint64_t schId, std::uint16_t clientId) const {
     std::lock_guard<std::mutex> lock(controlMutex_);
     for (std::size_t i = 0; i < kMaxStreamSlots; ++i) {
-        const auto& slot = slots_[i];
+        const auto& slot = (*slots_)[i];
         if (slot.active.load(std::memory_order_relaxed)
             && slot.schId == schId && slot.clientId == clientId) {
             return static_cast<int>(i);
@@ -160,7 +162,7 @@ bool StreamPool::ProcessPlaybackPcm16(std::uint64_t schId,
     const bool gBypass = globalBypass_.load(std::memory_order_relaxed);
 
     for (std::size_t i = 0; i < kMaxStreamSlots; ++i) {
-        auto& slot = slots_[i];
+        auto& slot = (*slots_)[i];
         if (!slot.active.load(std::memory_order_acquire)) {
             continue;
         }
@@ -225,14 +227,14 @@ MeterSnapshot StreamPool::GetSlotMeters(int slotIndex) const noexcept {
     if (slotIndex < 0 || static_cast<std::size_t>(slotIndex) >= kMaxStreamSlots) {
         return MeterSnapshot{};
     }
-    return slots_[static_cast<std::size_t>(slotIndex)].chain.GetMeters();
+    return (*slots_)[static_cast<std::size_t>(slotIndex)].chain.GetMeters();
 }
 
 bool StreamPool::IsSlotActive(int slotIndex) const noexcept {
     if (slotIndex < 0 || static_cast<std::size_t>(slotIndex) >= kMaxStreamSlots) {
         return false;
     }
-    return slots_[static_cast<std::size_t>(slotIndex)].active.load(std::memory_order_acquire);
+    return (*slots_)[static_cast<std::size_t>(slotIndex)].active.load(std::memory_order_acquire);
 }
 
 } // namespace ts3ve::dsp

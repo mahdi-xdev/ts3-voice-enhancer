@@ -41,6 +41,7 @@ void VoiceChain::Reset() noexcept {
     deMud_.Reset();
     clarity_.Reset();
     lpf_.Reset();
+    denoiser_.Reset();
     gate_.Reset();
     deEsser_.Reset();
     autoLeveler_.Reset();
@@ -76,6 +77,11 @@ void VoiceChain::ApplyParamsIfChanged(const EnhancerParams& rawParams) noexcept 
         lpf_.SetBypass();
     }
 
+    if (p.denoiseEnabled && (!hasAppliedParams_ || !appliedParams_.denoiseEnabled)) {
+        denoiser_.Reset();
+    }
+    denoiser_.Configure(sampleRate_, p.denoiseStrength, p.denoiseMaxCutDb);
+
     gate_.Configure(sampleRate_, p.gateThresholdDbfs, p.gateReductionDb);
     deEsser_.Configure(sampleRate_, p.deEsserThresholdDbfs, p.deEsserMaxCutDb, 6200.0f);
 
@@ -108,6 +114,8 @@ void VoiceChain::ProcessFloat(float* interleaved,
     float minGainReductionDb = 0.0f;
     float minCompGrDb = 0.0f;
     float minDeEsserGrDb = 0.0f;
+    float minNoiseRedDb = 0.0f;
+    float lastNoiseFloorDb = kMinDb;
     float minGateAttenDb = 0.0f;
     float lastAutoGainDb = 0.0f;
 
@@ -149,7 +157,17 @@ void VoiceChain::ProcessFloat(float* interleaved,
                 s = deMud_.ProcessSample(s, c);
                 s = clarity_.ProcessSample(s, c);
                 s = lpf_.ProcessSample(s, c);
+                wet[static_cast<std::size_t>(c)] = s;
+            }
 
+            if (appliedParams_.denoiseEnabled && channels <= static_cast<int>(SpectralDenoiser::kMaxStftChannels)) {
+                denoiser_.ProcessFrame(wet.data(), channels);
+                minNoiseRedDb = std::min(minNoiseRedDb, denoiser_.LastReductionDb());
+                lastNoiseFloorDb = denoiser_.NoiseFloorDbfs();
+            }
+
+            for (int c = 0; c < channels; ++c) {
+                const float s = SanitizeSample(wet[static_cast<std::size_t>(c)]);
                 wet[static_cast<std::size_t>(c)] = s;
                 linkedAbsPre = std::max(linkedAbsPre, std::abs(s));
                 linkedPowerPre += s * s;
@@ -230,6 +248,8 @@ void VoiceChain::ProcessFloat(float* interleaved,
     meters_.gainReductionDb.store(minGainReductionDb, std::memory_order_relaxed);
     meters_.compressorGrDb.store(minCompGrDb, std::memory_order_relaxed);
     meters_.deEsserGrDb.store(minDeEsserGrDb, std::memory_order_relaxed);
+    meters_.noiseReductionDb.store(minNoiseRedDb, std::memory_order_relaxed);
+    meters_.noiseFloorDb.store(lastNoiseFloorDb, std::memory_order_relaxed);
     meters_.autoLevelGainDb.store(lastAutoGainDb, std::memory_order_relaxed);
     meters_.gateAttenuationDb.store(minGateAttenDb, std::memory_order_relaxed);
     meters_.processedFrames.fetch_add(static_cast<std::uint64_t>(frameCount), std::memory_order_relaxed);

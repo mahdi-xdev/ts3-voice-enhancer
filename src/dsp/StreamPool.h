@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 
 namespace ts3ve::dsp {
@@ -18,7 +19,7 @@ constexpr std::size_t kMaxStreamSlots = 64;
 // using SeqLock metadata snapshots.
 class StreamPool {
 public:
-    explicit StreamPool(double sampleRate = kDefaultSampleRate) noexcept;
+    explicit StreamPool(double sampleRate = kDefaultSampleRate);
 
     // Control-thread APIs (may take controlMutex_).
     void SetGlobalState(bool enabled, bool bypass) noexcept;
@@ -87,7 +88,9 @@ private:
     std::atomic<bool> globalBypass_{false};
 
     mutable std::mutex controlMutex_;
-    std::array<StreamSlot, kMaxStreamSlots> slots_{};
+    // Heap-allocated once at construction so StreamPool never overflows a caller's stack.
+    // Still strictly zero allocation during audio callbacks.
+    std::unique_ptr<std::array<StreamSlot, kMaxStreamSlots>> slots_;
 
     VoiceChain outgoingChain_;
 };
