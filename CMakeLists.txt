@@ -50,7 +50,9 @@ add_library(ts3ve_dsp STATIC
     src/dsp/DspPresets.cpp
     src/dsp/BiquadFilter.cpp
     src/dsp/NoiseGate.cpp
+    src/dsp/DeEsser.cpp
     src/dsp/AutoLeveler.cpp
+    src/dsp/VoiceCompressor.cpp
     src/dsp/SoftLimiter.cpp
     src/dsp/VoiceChain.cpp
     src/dsp/StreamPool.cpp

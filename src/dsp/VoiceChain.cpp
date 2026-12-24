@@ -37,11 +37,14 @@ void VoiceChain::SetSampleRate(double sampleRate) noexcept {
 
 void VoiceChain::Reset() noexcept {
     hpf_.Reset();
+    warmth_.Reset();
     deMud_.Reset();
     clarity_.Reset();
     lpf_.Reset();
     gate_.Reset();
+    deEsser_.Reset();
     autoLeveler_.Reset();
+    compressor_.Reset();
     limiter_.Reset();
     meters_.Reset();
     wetMix_ = 1.0f;
@@ -63,6 +66,7 @@ void VoiceChain::ApplyParamsIfChanged(const EnhancerParams& rawParams) noexcept 
         hpf_.SetBypass();
     }
 
+    warmth_.SetLowShelf(sampleRate_, 130.0f, 0.70710678f, p.warmthGainDb);
     deMud_.SetPeakingEQ(sampleRate_, 280.0f, 1.1f, p.deMudGainDb);
     clarity_.SetPeakingEQ(sampleRate_, 3200.0f, 0.9f, p.clarityGainDb);
 
@@ -73,10 +77,12 @@ void VoiceChain::ApplyParamsIfChanged(const EnhancerParams& rawParams) noexcept 
     }
 
     gate_.Configure(sampleRate_, p.gateThresholdDbfs, p.gateReductionDb);
+    deEsser_.Configure(sampleRate_, p.deEsserThresholdDbfs, p.deEsserMaxCutDb, 6200.0f);
 
     const float activityFloorDb = std::clamp(p.gateThresholdDbfs - 2.0f, -58.0f, -34.0f);
     autoLeveler_.Configure(sampleRate_, p.targetRmsDbfs, p.maxBoostDb, p.maxCutDb, activityFloorDb);
-    limiter_.Configure(sampleRate_, p.limiterCeilingDbfs);
+    compressor_.Configure(sampleRate_, p.compThresholdDbfs, p.compRatio, p.compMakeupDb, 6.0f, 8.0f, 120.0f);
+    limiter_.Configure(sampleRate_, p.limiterCeilingDbfs, p.limiterEnabled ? p.limiterLookaheadMs : 0.0f);
 
     appliedParams_ = p;
     hasAppliedParams_ = true;
@@ -100,6 +106,8 @@ void VoiceChain::ProcessFloat(float* interleaved,
     double outPowerSum = 0.0;
     float outPeak = 0.0f;
     float minGainReductionDb = 0.0f;
+    float minCompGrDb = 0.0f;
+    float minDeEsserGrDb = 0.0f;
     float minGateAttenDb = 0.0f;
     float lastAutoGainDb = 0.0f;
 
@@ -137,6 +145,7 @@ void VoiceChain::ProcessFloat(float* interleaved,
 
                 float s = x * inputGainLinear_;
                 s = hpf_.ProcessSample(s, c);
+                s = warmth_.ProcessSample(s, c);
                 s = deMud_.ProcessSample(s, c);
                 s = clarity_.ProcessSample(s, c);
                 s = lpf_.ProcessSample(s, c);
@@ -154,6 +163,15 @@ void VoiceChain::ProcessFloat(float* interleaved,
                 minGateAttenDb = std::min(minGateAttenDb, gate_.LastAttenuationDb());
             }
 
+            for (int c = 0; c < channels; ++c) {
+                wet[static_cast<std::size_t>(c)] = SanitizeSample(wet[static_cast<std::size_t>(c)] * gateGain);
+            }
+
+            if (appliedParams_.deEsserEnabled) {
+                deEsser_.ProcessFrame(wet.data(), channels);
+                minDeEsserGrDb = std::min(minDeEsserGrDb, deEsser_.LastReductionDb());
+            }
+
             const float agcGain = appliedParams_.autoLevelEnabled
                 ? autoLeveler_.ProcessPower(linkedPowerPre)
                 : 1.0f;
@@ -164,29 +182,37 @@ void VoiceChain::ProcessFloat(float* interleaved,
                 }
             }
 
-            const float dynamicGain = gateGain * agcGain;
-            float linkedAbsPost = 0.0f;
+            float linkedAbsAgc = 0.0f;
             for (int c = 0; c < channels; ++c) {
-                const float s = SanitizeSample(wet[static_cast<std::size_t>(c)] * dynamicGain);
+                const float s = SanitizeSample(wet[static_cast<std::size_t>(c)] * agcGain);
                 wet[static_cast<std::size_t>(c)] = s;
-                linkedAbsPost = std::max(linkedAbsPost, std::abs(s));
+                linkedAbsAgc = std::max(linkedAbsAgc, std::abs(s));
             }
 
-            float limGain = 1.0f;
+            float compGain = 1.0f;
+            if (appliedParams_.compressorEnabled) {
+                compGain = compressor_.ProcessEnvelope(linkedAbsAgc);
+                const float cGr = compressor_.LastGainReductionDb();
+                minCompGrDb = std::min(minCompGrDb, cGr);
+                minGainReductionDb = std::min(minGainReductionDb, cGr);
+            }
+
+            for (int c = 0; c < channels; ++c) {
+                wet[static_cast<std::size_t>(c)] = SanitizeSample(wet[static_cast<std::size_t>(c)] * compGain);
+            }
+
             if (appliedParams_.limiterEnabled) {
-                limGain = limiter_.ComputeGain(linkedAbsPost);
+                limiter_.ProcessFrame(wet.data(), channels);
                 minGainReductionDb = std::min(minGainReductionDb, limiter_.LastReductionDb());
+            } else {
+                for (int c = 0; c < channels; ++c) {
+                    wet[static_cast<std::size_t>(c)] = std::clamp(SanitizeSample(wet[static_cast<std::size_t>(c)]), -1.0f, 1.0f);
+                }
             }
 
             const float dryMix = 1.0f - wetMix_;
             for (int c = 0; c < channels; ++c) {
-                float w = wet[static_cast<std::size_t>(c)] * limGain;
-                if (appliedParams_.limiterEnabled) {
-                    w = limiter_.SoftClip(w);
-                } else {
-                    w = std::clamp(SanitizeSample(w), -1.0f, 1.0f);
-                }
-                const float out = SanitizeSample(dry[static_cast<std::size_t>(c)] * dryMix + w * wetMix_);
+                const float out = SanitizeSample(dry[static_cast<std::size_t>(c)] * dryMix + wet[static_cast<std::size_t>(c)] * wetMix_);
                 frame[c] = out;
                 outPowerSum += static_cast<double>(out) * static_cast<double>(out);
                 outPeak = std::max(outPeak, std::abs(out));
@@ -202,6 +228,8 @@ void VoiceChain::ProcessFloat(float* interleaved,
     meters_.outputRmsDb.store(LinearToDb(outRms), std::memory_order_relaxed);
     meters_.peakDb.store(LinearToDb(outPeak), std::memory_order_relaxed);
     meters_.gainReductionDb.store(minGainReductionDb, std::memory_order_relaxed);
+    meters_.compressorGrDb.store(minCompGrDb, std::memory_order_relaxed);
+    meters_.deEsserGrDb.store(minDeEsserGrDb, std::memory_order_relaxed);
     meters_.autoLevelGainDb.store(lastAutoGainDb, std::memory_order_relaxed);
     meters_.gateAttenuationDb.store(minGateAttenDb, std::memory_order_relaxed);
     meters_.processedFrames.fetch_add(static_cast<std::uint64_t>(frameCount), std::memory_order_relaxed);

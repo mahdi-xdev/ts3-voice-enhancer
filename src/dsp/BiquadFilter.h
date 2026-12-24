@@ -15,6 +15,8 @@ public:
     void SetBypass() noexcept;
     void SetHighPass(double sampleRate, float freqHz, float q = 0.70710678f) noexcept;
     void SetLowPass(double sampleRate, float freqHz, float q = 0.70710678f) noexcept;
+    void SetLowShelf(double sampleRate, float freqHz, float q, float gainDb) noexcept;
+    void SetBandPass(double sampleRate, float freqHz, float q) noexcept;
     void SetPeakingEQ(double sampleRate, float freqHz, float q, float gainDb) noexcept;
 
     void Reset() noexcept;

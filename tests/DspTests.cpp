@@ -1,9 +1,11 @@
 #include "dsp/BiquadFilter.h"
+#include "dsp/DeEsser.h"
 #include "dsp/DspPresets.h"
 #include "dsp/NoiseGate.h"
 #include "dsp/SoftLimiter.h"
 #include "dsp/StreamPool.h"
 #include "dsp/VoiceChain.h"
+#include "dsp/VoiceCompressor.h"
 
 #include <atomic>
 #include <chrono>
@@ -156,6 +158,68 @@ void TestSoftLimiter() {
     // Verify linearity below knee.
     const float small = 0.25f;
     Check(std::abs(lim.SoftClip(small) - small) < 1.0e-6f, "SoftLimiter must be linear below knee");
+
+    // Verify lookahead mode catches sudden impulse burst cleanly without exceeding ceiling.
+    SoftLimiter laLim;
+    laLim.Configure(48000.0, -1.0f, 2.0f);
+    Check(laLim.LookaheadFrames() == 96, "Lookahead limiter should buffer 96 frames at 2 ms / 48 kHz");
+    float laMax = 0.0f;
+    for (int i = 0; i < 600; ++i) {
+        float sample = (i >= 200 && i < 240) ? 3.5f : 0.1f;
+        laLim.ProcessFrame(&sample, 1);
+        laMax = std::max(laMax, std::abs(sample));
+        Check(std::isfinite(sample), "Lookahead limiter output must remain finite");
+    }
+    Check(laMax <= laLim.CeilingLinear() + 1.0e-5f, "Lookahead limiter must never exceed ceiling");
+}
+
+void TestStudioModules() {
+    // Low-Shelf Warmth EQ
+    BiquadFilter shelf;
+    shelf.SetLowShelf(48000.0, 130.0f, 0.7071f, 3.0f);
+    const float s60 = MeasureFilterGainDb(shelf, 60.0f, 48000.0);
+    const float s2000 = MeasureFilterGainDb(shelf, 2000.0f, 48000.0);
+    Check(s60 > 2.0f && s60 < 3.8f, "Warmth low-shelf +3 dB should boost 60 Hz");
+    Check(std::abs(s2000) < 0.4f, "Warmth low-shelf should leave 2 kHz neutral");
+
+    // VoiceCompressor gain reduction on loud signal vs quiet signal
+    VoiceCompressor comp;
+    comp.Configure(48000.0, -20.0f, 4.0f, 0.0f, 6.0f, 5.0f, 100.0f);
+    comp.Reset();
+    const float loudAmp = DbToLinear(-8.0f);
+    for (int i = 0; i < 4800; ++i) {
+        (void)comp.ProcessEnvelope(loudAmp);
+    }
+    Check(comp.LastGainReductionDb() < -6.0f, "Compressor should apply > 6 dB GR on -8 dBFS signal at -20 dB/4:1");
+
+    // De-Esser attenuates harsh 6.2 kHz sibilance much more than 400 Hz vowel
+    DeEsser deEsser;
+    deEsser.Configure(48000.0, -28.0f, -9.0f, 6200.0f);
+    auto measureDeEss = [&](float freqHz) {
+        deEsser.Reset();
+        std::vector<float> buf(9600);
+        constexpr float amp = 0.25f; // ~ -12 dBFS peak
+        for (int i = 0; i < 9600; ++i) {
+            float x = amp * std::sin(2.0f * kPi * freqHz * static_cast<float>(i) / 48000.0f);
+            deEsser.ProcessFrame(&x, 1);
+            buf[static_cast<std::size_t>(i)] = x;
+        }
+        return LinearToDb(ComputeRms(buf, 4800)) - LinearToDb(amp / std::sqrt(2.0f));
+    };
+    const float vowelGain = measureDeEss(400.0f);
+    const float sibGain = measureDeEss(6200.0f);
+    Check(std::abs(vowelGain) < 0.5f, "De-Esser must leave 400 Hz vocal body untouched");
+    Check(sibGain < -4.0f, "De-Esser must attenuate strong 6.2 kHz sibilance by > 4 dB");
+
+    // Broadcast preset smoke test
+    VoiceChain chain(48000.0);
+    EnhancerParams bp = GetPresetParams(PresetId::Broadcast);
+    std::vector<std::int16_t> speech(960 * 10);
+    for (std::size_t i = 0; i < speech.size(); ++i) {
+        speech[i] = static_cast<std::int16_t>(6000.0f * std::sin(2.0f * kPi * 260.0f * static_cast<float>(i) / 48000.0f));
+    }
+    chain.ProcessPcm16(speech.data(), static_cast<int>(speech.size()), 1, bp, 500);
+    Check(chain.GetMeters().outputRmsDb > -30.0f, "Broadcast chain should produce healthy speech level");
 }
 
 void TestVoiceChainSafetyAndModes() {
@@ -273,6 +337,7 @@ int main() {
     TestNoiseGate();
     TestAutoLeveler();
     TestSoftLimiter();
+    TestStudioModules();
     TestVoiceChainSafetyAndModes();
     TestStreamPoolConcurrencyAndBenchmark();
 

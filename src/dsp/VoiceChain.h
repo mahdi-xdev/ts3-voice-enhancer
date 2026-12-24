@@ -2,9 +2,11 @@
 
 #include "dsp/AutoLeveler.h"
 #include "dsp/BiquadFilter.h"
+#include "dsp/DeEsser.h"
 #include "dsp/DspTypes.h"
 #include "dsp/NoiseGate.h"
 #include "dsp/SoftLimiter.h"
+#include "dsp/VoiceCompressor.h"
 
 #include <cstdint>
 
@@ -49,11 +51,14 @@ private:
     EnhancerParams appliedParams_{};
 
     BiquadFilter hpf_;
+    BiquadFilter warmth_;
     BiquadFilter deMud_;
     BiquadFilter clarity_;
     BiquadFilter lpf_;
     NoiseGate gate_;
+    DeEsser deEsser_;
     AutoLeveler autoLeveler_;
+    VoiceCompressor compressor_;
     SoftLimiter limiter_;
 
     MeterAtomic meters_;
