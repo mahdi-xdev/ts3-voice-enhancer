@@ -5,7 +5,7 @@
 - Windows 10/11 (x64)
 - Visual Studio 2022 (or Build Tools 2022) with **Desktop development with C++**
 - CMake 3.20+ (bundled inside Visual Studio 2022 Build Tools)
-- Git (CMake `FetchContent` downloads pinned TeamSpeak 3 Client Plugin SDK headers automatically if not provided locally)
+- Git (CMake `FetchContent` downloads pinned TeamSpeak 3 Client Plugin SDK headers automatically unless overridden with `-DTS3_SDK_DIR=...`)
 
 ## Configure, Build, and Test
 
@@ -15,15 +15,26 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Output plugin binary:
-`build\Release\ts3_voice_enhancer.dll`
+Outputs:
+- Plugin DLL: `build\Release\ts3_voice_enhancer.dll` (static `/MT`, zero VC++ Redist required)
+- Offline CLI: `build\Release\ts3ve_cli.exe`
 
-The MSVC runtime is statically linked (`/MT`), so end users do **not** need to install the VC++ Redistributable.
+## Using the Offline WAV CLI (`ts3ve_cli.exe`)
 
-## Options
+Test presets and tune voice clarity on real recordings without restarting TeamSpeak:
 
-| CMake Option | Default | Purpose |
+```powershell
+.\build\Release\ts3ve_cli.exe --in my_mic.wav --out enhanced.wav --preset broadcast
+.\build\Release\ts3ve_cli.exe --self-test --preset broadcast --out selftest.wav
+```
+
+Options: `--preset <natural|clarity|anti_boom|whisper_boost|studio|broadcast>`, `--denoise <0..1>`, `--no-denoise`.
+
+## CMake Options
+
+| Option | Default | Purpose |
 | :--- | :---: | :--- |
-| `TS3VE_BUILD_PLUGIN` | `ON` | Build `ts3_voice_enhancer.dll` (requires TS3 SDK headers) |
-| `TS3VE_BUILD_TESTS` | `ON` | Build `DspTests`, `MiniJsonTests`, and `SettingsTests` |
-| `TS3_SDK_DIR` | `external/ts3client-pluginsdk` | Override local SDK path for offline builds |
+| `TS3VE_BUILD_PLUGIN` | `ON` | Build `ts3_voice_enhancer.dll` |
+| `TS3VE_BUILD_CLI` | `ON` | Build `ts3ve_cli.exe` offline WAV processor |
+| `TS3VE_BUILD_TESTS` | `ON` | Build `DspTests`, `MiniJsonTests`, `SettingsTests`, `CliSelfTest` |
+| `TS3_SDK_DIR` | `external/ts3client-pluginsdk` | Optional offline path to TS3 SDK headers |

@@ -32,9 +32,11 @@ jobs:
       - name: Run Unit Tests (Debug)
         run: ctest --test-dir build -C Debug --output-on-failure
 
-      - name: Upload Release Plugin DLL
+      - name: Upload Release Plugin DLL & CLI
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ts3_voice_enhancer-win64
-          path: build/Release/ts3_voice_enhancer.dll
+          path: |
+            build/Release/ts3_voice_enhancer.dll
+            build/Release/ts3ve_cli.exe
           if-no-files-found: error

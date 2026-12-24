@@ -6,47 +6,55 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)
 ![TeamSpeak API](https://img.shields.io/badge/TeamSpeak%203-API%2026-2580C3)
 
-> **English:** Strictly native, real-time **per-user** incoming voice clarity, auto-leveling, noise gate, and soft-limiter plugin for **TeamSpeak 3** (`API 26`) — pure `C++17` DSP math, custom zero-dependency RFC 8259 JSON parser, and native Win32 UI inside a single DLL (`~493 KB`). Zero ML models, zero external audio libraries, zero VC++ Redistributable required, and zero game injection.
+> **English:** Strictly native, real-time studio voice enhancement plugin for **TeamSpeak 3** (`API 26`) — bringing **both incoming users (per-user UID profiles)** and **your own outgoing microphone** to crisp, balanced, low-noise broadcast quality using pure `C++17` DSP math, a custom 512-pt FFT spectral noise suppressor, a zero-dependency RFC 8259 JSON parser, and a native Win32 studio console inside a single `~533 KB` DLL. Zero ML models, zero external audio libraries, zero VC++ Redistributable required, and zero game injection.
 >
-> **فارسی:** پلاگین کاملاً بومی، سبک و بلادرنگ برای بهبود کیفیت و بالانس **صدای ورودی هر کاربر به‌صورت مستقل** در **TeamSpeak 3** (`API 26`)؛ پیاده‌سازی‌شده با `C++17` خالص، پارسر `JSON` بومی بدون وابستگی و رابط کاربری کاملاً نیتیو `Win32` در یک فایل `DLL` مستقل (حدود `493 KB`) — بدون مدل ML، بدون کتابخانه صوتی خارجی، بدون نیاز به VC++ Redistributable و بدون هیچ‌گونه تزریق کد.
+> **فارسی:** پلاگین کاملاً بومی، سبک و بلادرنگ برای رسیدن **هم صدای خودت (میکروفون خروجی)** و **هم صدای دریافتی هر کاربر (به‌صورت مستقل)** به کیفیت واضح، بالانس و کم‌نویز استودیویی در **TeamSpeak 3** (`API 26`)؛ پیاده‌سازی‌شده با `C++17` خالص، حذف نویز طیفی تطبیقی FFT بومی، پارسر `JSON` اختصاصی بدون وابستگی و کنسول بومی `Win32` در یک فایل `DLL` مستقل (حدود `533 KB`) — بدون مدل ML، بدون کتابخانه صوتی خارجی، بدون نیاز به VC++ Redistributable و بدون تزریق کد.
 
 ---
 
 ## Highlights / ویژگی‌های کلیدی
 
-- **Per-User Incoming Voice Processing (v1.0)** — Hooks `onEditPlaybackVoiceDataEvent` (`48 kHz / 16-bit PCM`) before mixing, giving every speaker their own independent DSP chain and persistent profile saved by `CLIENT_UNIQUE_IDENTIFIER`.
-- **Pure Native C++17 DSP Pipeline** — Input Trim, RBJ Biquad **High-Pass**, **De-Mud (280 Hz)**, **Voice Clarity (3.2 kHz)**, **Low-Pass**, **Hysteresis Noise Gate / Downward Expander**, **Speech-Aware RMS Auto-Leveler** (never boosts silence/hiss), and **C¹ Soft-Knee Peak Limiter**.
-- **Built-In Vocal Presets** — `Natural`, `Clarity`, `Anti-Boom`, `Whisper Boost`, `Studio`, and `Custom`.
-- **Real-Time Safe & Lock-Free** — Pre-allocated 64-slot `StreamPool` with dual **SeqLocks** (separate identity binding vs. slider parameter updates so dragging sliders never drops audio frames), zero heap allocation, zero locks, zero I/O, and zero TS3 SDK calls in the audio callback.
-- **Click-Free A/B Bypass** — 5 ms dry/wet crossfade ramp for instant before/after comparison from the Settings window or global plugin menu.
-- **Strictly Native & Lightweight** — Single static-CRT (`/MT`) DLL, custom RFC 8259 JSON parser/serializer, and native Win32 Per-Monitor-DPI-aware Settings window with double-buffered 20 Hz RMS/GR meters.
+- **Dual-Direction Studio Console (`v1.1.0`)**
+  - **Incoming Users:** Hooks `onEditPlaybackVoiceDataEvent` (`48 kHz / 16-bit PCM`) per remote speaker, storing profiles persistently by `CLIENT_UNIQUE_IDENTIFIER`.
+  - **My Microphone (Outgoing):** Hooks `onEditCapturedVoiceDataEvent` (`*edited = 1` only when active), disabled by default until you disable TS3's built-in NS/AGC, with **2-second room noise calibration**.
+- **Pure Native C++17 Studio DSP Chain**
+  `Input Trim → HPF → FFT Spectral Denoise → Hysteresis Noise Gate → Warmth Low-Shelf → De-Mud (280 Hz) → Clarity (3.2 kHz) → LPF → Split-Band De-Esser (6.2 kHz) → Speech-Aware Auto-Leveler → Soft-Knee Vocal Compressor → O(1) Lookahead Limiter → 5 ms A/B Crossfade`
+- **Built-In Presets:** `Natural`, `Clarity`, `Anti-Boom`, `Whisper Boost`, `Studio`, `Broadcast`, and `Custom`.
+- **Real-Time Safe & Lock-Free:** 64 pre-allocated heap slots (`StreamPool`) with dual **SeqLocks** (`bindingSeq` vs. `paramSeq`), zero heap allocation and zero mutexes on audio threads, and lock-free `g_audioInFlight` shutdown drain.
+- **Strictly Native:** Only 6 core Windows OS DLL dependencies (`COMCTL32`, `GDI32`, `USER32`, `SHELL32`, `ole32`, `KERNEL32`) — no `VCRUNTIME140.dll`, no `MSVCP140.dll`, no WebView, no ML runtime.
+- **Offline WAV Processor CLI (`ts3ve_cli.exe`):** Process real 16-bit PCM `.wav` recordings through the exact same DSP engine with RMS/Peak/Noise-Floor/CPU reporting.
 
 ---
 
-## Performance Snapshot
+## Measured Benchmarks (Release x64, MSVC 19.44, `/fp:precise`)
 
-Measured by `ts3ve_dsp_tests` (Release x64, MSVC 19.44, `/fp:precise`):
-
-- **20 seconds of audio** (`1000 × 960` mono frames @ 48 kHz) processed in **~108–136 ms** (**~0.54%–0.68% of 1 CPU core**).
-- **1000 / 1000 slot hits** under continuous concurrent parameter-writer stress testing.
+- **Spectral Noise Suppressor (`DspTests`):** Stationary noise floor tracked at **`-30.7 dBFS`** (actual `-30.8 dBFS`), **`17.99 dB` noise drop**, **`-1.67 dB` speech delta** (**`+16.3 dB` SNR gain**), unity COLA error `< 1e-4`.
+- **Full Broadcast Chain (`20s` audio @ 48 kHz mono):** **`282–286 ms`** (**`~1.4%` of 1 CPU core**, `~70×` faster than real time).
+- **StreamPool Contention Stress Test:** **`1000 / 1000` audio slot hits** under continuous writer contention.
+- **Offline CLI Self-Test (`3s` noisy voice):** **`41.0 ms` (`73.1×` real time)**, `11.58 dB` tail noise drop with full Broadcast EQ/makeup active.
 
 ---
 
 ## Quick Start (English)
 
-### Installation
+### Plugin Installation
 1. Close **TeamSpeak 3** completely.
 2. Copy `ts3_voice_enhancer.dll` (x64) to `%APPDATA%\TS3Client\plugins`.
-3. Open TeamSpeak 3 → **Tools → Options → Addons** (`Alt+P`) → enable **TS3 Voice Enhancer** (API 26).
-4. Open **Plugins → TS3 Voice Enhancer → Open Voice Enhancer...** (or right-click any user → **Voice Enhancer: Configure User...**).
+3. Open TeamSpeak 3 → **Tools → Options → Addons** (`Alt+P`) → enable **TS3 Voice Enhancer** (`API 26`).
+4. Open **Plugins → TS3 Voice Enhancer → Open Voice Enhancer...**.
+5. For **My Microphone**, disable TeamSpeak's built-in **Noise Suppression** & **AGC** under **Options → Capture**, click **Calibrate Room Noise (2s)**, select **Broadcast**, and check **Enabled**.
 
-### Build from Source (Windows x64)
+### Build & Test (Windows x64)
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
-Output binary: `build\Release\ts3_voice_enhancer.dll`
+
+### Offline WAV Test (`ts3ve_cli.exe`)
+```powershell
+.\build\Release\ts3ve_cli.exe --in mic_raw.wav --out mic_studio.wav --preset broadcast
+```
 
 ---
 
@@ -54,19 +62,17 @@ Output binary: `build\Release\ts3_voice_enhancer.dll`
 
 1. برنامه **TeamSpeak 3** (نسخه ۶۴ بیتی `3.6.0+` / API 26) را ببندید.
 2. فایل `ts3_voice_enhancer.dll` را در مسیر `%APPDATA%\TS3Client\plugins` کپی کنید.
-3. وارد `Tools → Options → Addons` (`Alt+P`) شوید و پلاگین **TS3 Voice Enhancer** را فعال کنید.
-4. از منوی `Plugins → TS3 Voice Enhancer → Open Voice Enhancer...` می‌توانید **Global Defaults** یا با کلیک راست روی هر کاربر پروفایل اختصاصی او را تنظیم کنید (و با دکمه `A/B` در لحظه تفاوت قبل و بعد را بشنوید).
+3. از `Tools → Options → Addons` (`Alt+P`) پلاگین **TS3 Voice Enhancer** را فعال کنید.
+4. در تب **Incoming Users** می‌توانید پروفایل جداگانه برای هر کاربر ذخیره کنید و در تب **My Microphone**:
+   - ابتدا در `Tools → Options → Capture` گزینه‌های **Noise Suppression** و **AGC** داخلی TeamSpeak را خاموش کنید.
+   - ۲ ثانیه سکوت کنید و **Calibrate Room Noise (2s)** را بزنید.
+   - پریست **Broadcast** (یا **Studio**) را انتخاب کرده و **Enabled** را روشن کنید.
 
 ---
 
 ## Known Limitations / محدودیت‌ها
 
-- Classical real-time DSP dramatically improves volume imbalance, muffled/boomy tone, background hiss between sentences, and loud clipping peaks — however, it **cannot reconstruct lost harmonics** from severely distorted hardware microphones, very low Opus bitrates, or heavy packet loss.
-
-## Roadmap
-
-- **v1.0.0 (Current):** Incoming Per-User Voice Enhancement (`onEditPlaybackVoiceDataEvent`), shared `ts3ve_dsp` core, persistent UID profiles, native Win32 UI + live meters.
-- **v1.1.0 (Planned):** Reuse the shared `ts3ve_dsp` core for **Outgoing Microphone** processing (`onEditCapturedVoiceDataEvent`), hotkeys, and optional per-user input/output test tone preview.
+- Classical real-time DSP excels at steady background noise (fans, AC, hum, mic hiss), loudness imbalance, harsh sibilance, boominess, muffled tone, and peak clipping. Extreme non-stationary impulse noise (mechanical keyboard clacks, barking) and severely distorted source hardware microphones or very low Opus bitrates cannot be fully reconstructed without source-side fixes.
 
 ## Documentation & Security
 
