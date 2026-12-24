@@ -23,7 +23,7 @@ function(ts3ve_configure_target target_name)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE
             /W4
-            /WX-
+            /WX
             /utf-8
             /permissive-
             /Zc:__cplusplus
@@ -157,7 +157,29 @@ if(TS3VE_BUILD_TESTS)
     ts3ve_configure_target(ts3ve_settings_tests)
     add_test(NAME SettingsTests COMMAND ts3ve_settings_tests)
 
+    add_executable(ts3ve_wav_tests
+        tests/WavIoTests.cpp
+        src/cli/WavIo.cpp
+    )
+    target_link_libraries(ts3ve_wav_tests PRIVATE ts3ve_dsp)
+    ts3ve_configure_target(ts3ve_wav_tests)
+    add_test(NAME WavIoTests COMMAND ts3ve_wav_tests)
+
     if(TS3VE_BUILD_CLI)
         add_test(NAME CliSelfTest COMMAND ts3ve_cli --self-test --preset broadcast --out "${CMAKE_CURRENT_BINARY_DIR}/cli_selftest_out.wav")
+        add_test(NAME CliInvalidPresetTest COMMAND ts3ve_cli --self-test --preset unknown_preset_xyz)
+        set_tests_properties(CliInvalidPresetTest PROPERTIES WILL_FAIL TRUE)
+    endif()
+
+    if(TS3VE_BUILD_PLUGIN)
+        add_executable(ts3ve_plugin_smoke_tests tests/PluginSmokeTests.cpp)
+        target_include_directories(ts3ve_plugin_smoke_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${TS3_SDK_DIR}/include"
+            "${TS3_SDK_DIR}/src"
+        )
+        ts3ve_configure_target(ts3ve_plugin_smoke_tests)
+        add_dependencies(ts3ve_plugin_smoke_tests ts3_voice_enhancer)
+        add_test(NAME PluginSmokeTests COMMAND ts3ve_plugin_smoke_tests "$<TARGET_FILE:ts3_voice_enhancer>")
     endif()
 endif()

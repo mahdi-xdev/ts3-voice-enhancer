@@ -138,6 +138,18 @@ void TestAutoLeveler() {
         }
         Check(std::abs(LinearToDb(lastGain)) < 0.2f, "AutoLeveler must NOT boost silence/hiss");
     }
+
+    // Closed noise gate must lock out AutoLeveler boost even if noise exceeds activityFloor.
+    {
+        AutoLeveler agc;
+        agc.Configure(48000.0, -18.0f, 12.0f, -16.0f, -50.0f);
+        const float loudNoiseAmp = DbToLinear(-32.0f);
+        float lastGain = 1.0f;
+        for (int i = 0; i < 48000 * 2; ++i) {
+            lastGain = agc.ProcessPower(loudNoiseAmp * loudNoiseAmp, /*gateOpen=*/false);
+        }
+        Check(std::abs(LinearToDb(lastGain)) < 0.2f, "AutoLeveler must NOT boost when NoiseGate is closed");
+    }
 }
 
 void TestSoftLimiter() {
@@ -211,6 +223,16 @@ void TestStudioModules() {
     const float sibGain = measureDeEss(6200.0f);
     Check(std::abs(vowelGain) < 0.5f, "De-Esser must leave 400 Hz vocal body untouched");
     Check(sibGain < -4.0f, "De-Esser must attenuate strong 6.2 kHz sibilance by > 4 dB");
+
+    // Low sample rate (8 kHz) Nyquist guard: De-Esser must safely bypass instead of corrupting audio.
+    {
+        DeEsser lowSrDeEss;
+        lowSrDeEss.Configure(8000.0, -24.0f, -8.0f, 6200.0f);
+        float s = 0.35f;
+        lowSrDeEss.ProcessFrame(&s, 1);
+        Check(std::isfinite(s) && std::abs(s - 0.35f) < 1.0e-6f, "De-Esser must safely bypass when centerHz >= Nyquist");
+        Check(lowSrDeEss.LastReductionDb() == 0.0f, "Bypassed low-SR De-Esser must report 0 dB GR");
+    }
 
     // Broadcast preset smoke test
     VoiceChain chain(48000.0);
@@ -317,7 +339,30 @@ void TestSpectralDenoiser() {
         Check(!dn.IsCalibrating(), "Calibration should finish after requested frames");
     }
 
-    // 4. Full Broadcast (FFT Denoise + Gate + De-Esser + AGC + Compressor + Lookahead) benchmark.
+    // 4. Mid-stream channel count switch (mono -> stereo -> mono) safety.
+    {
+        SpectralDenoiser dn;
+        dn.Configure(48000.0, 0.75f, -16.0f);
+        bool allFinite = true;
+        for (int i = 0; i < 1024; ++i) {
+            float mono = 0.2f * std::sin(2.0f * kPi * 300.0f * static_cast<float>(i) / 48000.0f);
+            dn.ProcessFrame(&mono, 1);
+            allFinite = allFinite && std::isfinite(mono) && std::abs(mono) <= 1.5f;
+        }
+        for (int i = 0; i < 1024; ++i) {
+            float stereo[2] = { 0.2f, -0.2f };
+            dn.ProcessFrame(stereo, 2);
+            allFinite = allFinite && std::isfinite(stereo[0]) && std::isfinite(stereo[1]);
+        }
+        for (int i = 0; i < 1024; ++i) {
+            float mono = 0.1f;
+            dn.ProcessFrame(&mono, 1);
+            allFinite = allFinite && std::isfinite(mono);
+        }
+        Check(allFinite, "SpectralDenoiser must cleanly reset across mid-stream channel switches");
+    }
+
+    // 5. Full Broadcast (FFT Denoise + Gate + De-Esser + AGC + Compressor + Lookahead) benchmark.
     {
         VoiceChain chain(48000.0);
         EnhancerParams bp = GetPresetParams(PresetId::Broadcast);
@@ -334,7 +379,12 @@ void TestSpectralDenoiser() {
         const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         std::printf("INFO: Full Broadcast chain (FFT Denoise ON, 20s audio) in %.2f ms (%.3f%% of 1 core)\n",
                     ms, (ms / 20000.0) * 100.0);
-        Check(ms < 4000.0, "Full Broadcast chain must stay well below real-time budget");
+#if defined(_DEBUG) || !defined(NDEBUG)
+        constexpr double kBroadcastBudgetMs = 15000.0;
+#else
+        constexpr double kBroadcastBudgetMs = 4000.0;
+#endif
+        Check(ms < kBroadcastBudgetMs, "Full Broadcast chain must stay well below real-time budget");
     }
 }
 
@@ -369,29 +419,89 @@ void TestVoiceChainSafetyAndModes() {
         Check(std::abs(static_cast<int>(s)) <= ceilPcm, "VoiceChain PCM16 must respect limiter ceiling");
     }
 
-    // Full bypass must pass signal unmodified after ramp completes.
-    VoiceChain bypassChain(48000.0);
-    EnhancerParams bp = GetPresetParams(PresetId::Studio);
-    bp.bypass = true;
-    std::vector<std::int16_t> warmup(960, 1000);
-    bypassChain.ProcessPcm16(warmup.data(), 960, 1, bp, 300); // 20 ms > 5 ms ramp
-    std::vector<std::int16_t> dryRef(960);
-    for (int i = 0; i < 960; ++i) {
-        dryRef[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(8000.0f * std::sin(2.0f * kPi * 500.0f * i / 48000.0f));
+    // 1. Hard disabled (enabled = false) must pass signal with 0 latency after fade-out.
+    {
+        VoiceChain disabledChain(48000.0);
+        EnhancerParams dp = GetPresetParams(PresetId::Broadcast);
+        dp.enabled = false;
+        std::vector<std::int16_t> warmup(960, 1000);
+        disabledChain.ProcessPcm16(warmup.data(), 960, 1, dp, 300); // 20 ms > 5 ms fade
+        std::vector<std::int16_t> dryRef(960);
+        for (int i = 0; i < 960; ++i) {
+            dryRef[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(8000.0f * std::sin(2.0f * kPi * 500.0f * i / 48000.0f));
+        }
+        auto testBuf = dryRef;
+        disabledChain.ProcessPcm16(testBuf.data(), 960, 1, dp, 320);
+        int maxDiff = 0;
+        for (std::size_t i = 0; i < dryRef.size(); ++i) {
+            maxDiff = std::max(maxDiff, std::abs(static_cast<int>(testBuf[i]) - static_cast<int>(dryRef[i])));
+        }
+        Check(maxDiff <= 1, "Hard-disabled VoiceChain must preserve input at 0 latency within 1 LSB");
     }
-    auto testBuf = dryRef;
-    bypassChain.ProcessPcm16(testBuf.data(), 960, 1, bp, 320);
-    int maxDiff = 0;
-    for (std::size_t i = 0; i < dryRef.size(); ++i) {
-        maxDiff = std::max(maxDiff, std::abs(static_cast<int>(testBuf[i]) - static_cast<int>(dryRef[i])));
+
+    // 2. Active A/B Bypass (enabled = true, bypass = true) must preserve input aligned to chain latency
+    //    (512 FFT + 96 lookahead = 608 frames on Broadcast) so A/B toggling never comb-filters or jumps.
+    {
+        VoiceChain bypassChain(48000.0);
+        EnhancerParams bp = GetPresetParams(PresetId::Broadcast);
+        bp.bypass = true;
+
+        constexpr int kTotalFrames = 960 * 3;
+        std::vector<std::int16_t> dryAll(kTotalFrames);
+        for (int i = 0; i < kTotalFrames; ++i) {
+            dryAll[static_cast<std::size_t>(i)] =
+                static_cast<std::int16_t>(8000.0f * std::sin(2.0f * kPi * 500.0f * static_cast<float>(i) / 48000.0f));
+        }
+        auto outAll = dryAll;
+        for (int blk = 0; blk < 3; ++blk) {
+            bypassChain.ProcessPcm16(outAll.data() + blk * 960, 960, 1, bp, static_cast<std::uint64_t>(300 + blk * 20));
+        }
+        const std::size_t lat = bypassChain.CurrentLatencyFrames();
+        Check(lat == 632, "Broadcast preset dry-alignment latency should equal 512 (FFT) + 120 (2.5 ms lookahead)");
+
+        int maxAlignedDiff = 0;
+        for (std::size_t i = lat + 320; i < static_cast<std::size_t>(kTotalFrames); ++i) {
+            maxAlignedDiff = std::max(
+                maxAlignedDiff,
+                std::abs(static_cast<int>(outAll[i]) - static_cast<int>(dryAll[i - lat])));
+        }
+        Check(maxAlignedDiff <= 1, "Latency-aligned A/B Bypass must preserve delayed dry samples within 1 LSB");
+
+        // Toggle bypass live (true -> false -> true) and verify clean finite output.
+        bp.bypass = false;
+        bypassChain.ProcessPcm16(outAll.data(), 960, 1, bp, 400);
+        bp.bypass = true;
+        bypassChain.ProcessPcm16(outAll.data(), 960, 1, bp, 420);
+        Check(bypassChain.GetMeters().outputRmsDb > -40.0f, "Live A/B bypass toggle must maintain continuous audio");
     }
-    Check(maxDiff <= 1, "Bypassed VoiceChain must preserve input samples within 1 LSB");
+
+    // 3. Idle meter decay helper sanity.
+    {
+        MeterSnapshot m;
+        m.inputRmsDb = -18.0f;
+        m.outputRmsDb = -19.0f;
+        m.peakDb = -6.0f;
+        m.gainReductionDb = -8.0f;
+        m.noiseReductionDb = -12.0f;
+        m.noiseFloorDb = -46.0f;
+        m.lastCallbackTickMs = 1000;
+
+        DecayMetersForIdle(m, 1080); // Within 120 ms hold window
+        Check(std::abs(m.inputRmsDb - (-18.0f)) < 1.0e-4f, "Meters must hold within 120 ms window");
+
+        DecayMetersForIdle(m, 3500); // > 2 seconds idle
+        Check(m.inputRmsDb <= kMinDb + 1.0e-3f, "Idle inputRmsDb must decay to floor");
+        Check(m.outputRmsDb <= kMinDb + 1.0e-3f, "Idle outputRmsDb must decay to floor");
+        Check(m.gainReductionDb == 0.0f && m.noiseReductionDb == 0.0f, "Idle GR/NR meters must decay back to 0 dB");
+        Check(std::abs(m.noiseFloorDb - (-46.0f)) < 1.0e-4f, "Learned noiseFloorDb must persist across idle decay");
+    }
 
     // Zero / invalid arguments must safely no-op.
+    std::vector<std::int16_t> dummy(128, 0);
     chain.ProcessPcm16(nullptr, 100, 1, params);
-    chain.ProcessPcm16(testBuf.data(), 0, 1, params);
-    chain.ProcessPcm16(testBuf.data(), 100, 0, params);
-    chain.ProcessPcm16(testBuf.data(), 100, 99, params);
+    chain.ProcessPcm16(dummy.data(), 0, 1, params);
+    chain.ProcessPcm16(dummy.data(), 100, 0, params);
+    chain.ProcessPcm16(dummy.data(), 100, 99, params);
 }
 
 void TestStreamPoolConcurrencyAndBenchmark() {
@@ -436,8 +546,13 @@ void TestStreamPoolConcurrencyAndBenchmark() {
     std::printf("INFO: Processed 20s audio (1000 x 960 mono frames) in %.2f ms (%.3f%% of 1 core), hits=%d\n",
                 elapsedMs, cpuPct, processedCount);
 
+#if defined(_DEBUG) || !defined(NDEBUG)
+    constexpr double kPoolBudgetMs = 15000.0;
+#else
+    constexpr double kPoolBudgetMs = 2000.0;
+#endif
     Check(processedCount == iterations, "StreamPool must hit bound slot 100% of frames under parameter writer contention");
-    Check(elapsedMs < 2000.0, "DSP benchmark must stay well below real-time budget");
+    Check(elapsedMs < kPoolBudgetMs, "DSP benchmark must stay well below real-time budget");
 
     const MeterSnapshot m = pool.GetSlotMeters(slot);
     Check(m.processedFrames > 0, "MeterSnapshot processedFrames should advance");
@@ -457,6 +572,16 @@ void TestStreamPoolConcurrencyAndBenchmark() {
     pool.SetOutgoingParams(outP);
     Check(pool.ProcessOutgoingPcm16(micBuf.data(), 960, 1, 120), "Enabled outgoing mic must return edited=true");
     Check(pool.GetOutgoingMeters().processedFrames == 960, "Outgoing mic meters should track processed frames");
+
+    // Disabling outgoing mic after active audio must fade out cleanly (edited=true for fade block),
+    // then return edited=false and leave samples untouched once WetMix reaches 0.
+    outP.enabled = false;
+    pool.SetOutgoingParams(outP);
+    auto fadeBuf = frame;
+    Check(pool.ProcessOutgoingPcm16(fadeBuf.data(), 960, 1, 140), "Outgoing fade-out block must still report edited=true");
+    auto idleBuf = frame;
+    Check(!pool.ProcessOutgoingPcm16(idleBuf.data(), 960, 1, 160), "Post-fade disabled outgoing mic must return edited=false");
+    Check(idleBuf == frame, "Post-fade disabled outgoing mic must leave buffer untouched");
 
     pool.BeginOutgoingCalibration(48000);
     Check(pool.IsOutgoingCalibrating(), "Outgoing calibration should become active");

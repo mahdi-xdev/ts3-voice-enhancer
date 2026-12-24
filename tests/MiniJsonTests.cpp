@@ -1,5 +1,6 @@
 #include "settings/MiniJson.h"
 
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -62,12 +63,39 @@ void TestMalformedAndDepthLimit() {
     Check(!Parse(deep, 16).ok, "Excessive nesting depth must fail safely");
 }
 
+void TestLocaleIndependence() {
+    // Qt / Windows hosts running under European locales often set LC_NUMERIC to comma decimals.
+    const char* candidates[] = { "de-DE", "de_DE.UTF-8", "German_Germany.1252", "fr-FR" };
+    for (const char* loc : candidates) {
+        if (std::setlocale(LC_NUMERIC, loc) != nullptr) {
+            break;
+        }
+    }
+
+    Value obj = Value::MakeObject();
+    obj.Set("gain", -12.5);
+    obj.Set("ratio", 3.25);
+    const std::string jsonText = Stringify(obj, 0);
+    Check(jsonText.find("-12.5") != std::string::npos, "JSON serializer must always emit '.' decimal separator");
+    Check(jsonText.find("-12,5") == std::string::npos, "JSON serializer must never emit locale ',' decimal separator");
+
+    const auto parsed = Parse("{\"gain\":-12.5,\"tiny\":1.25e-3}");
+    Check(parsed.ok, "JSON parser must accept '.' decimals under comma LC_NUMERIC locale");
+    Check(parsed.root.Find("gain") && std::abs(parsed.root.Find("gain")->AsNumber() - (-12.5)) < 1.0e-6,
+          "Parsed float value must match under comma locale");
+    Check(parsed.root.Find("tiny") && std::abs(parsed.root.Find("tiny")->AsNumber() - 0.00125) < 1.0e-8,
+          "Parsed scientific float must match under comma locale");
+
+    std::setlocale(LC_NUMERIC, "C");
+}
+
 } // namespace
 
 int main() {
     TestRoundTripUtf8AndTypes();
     TestSurrogateEscapeAndBom();
     TestMalformedAndDepthLimit();
+    TestLocaleIndependence();
 
     if (g_failures == 0) {
         std::printf("ALL MINIJSON TESTS PASSED.\n");
