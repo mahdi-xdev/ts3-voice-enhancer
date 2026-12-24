@@ -137,6 +137,20 @@ PLUGINS_EXPORTDLL void ts3plugin_initMenus(struct PluginMenuItem*** menuItems, c
         items[4] = CreateMenuItem(PLUGIN_MENU_TYPE_CLIENT, ts3ve::plugin::kMenuClientReset,  ts3ve::strings::kMenuClientReset);
         items[kCount] = nullptr;
 
+        for (std::size_t i = 0; i < kCount; ++i) {
+            if (!items[i]) {
+                for (std::size_t j = 0; j < kCount; ++j) {
+                    std::free(items[j]);
+                }
+                std::free(items);
+                *menuItems = nullptr;
+                if (menuIcon) {
+                    *menuIcon = nullptr;
+                }
+                return;
+            }
+        }
+
         *menuItems = items;
         if (menuIcon) {
             *menuIcon = nullptr;

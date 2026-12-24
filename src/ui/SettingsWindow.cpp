@@ -77,7 +77,6 @@ float DbToMeterRatio(float db) noexcept {
     return std::clamp((db - kFloor) / (0.0f - kFloor), 0.0f, 1.0f);
 }
 
-WNDPROC g_origMeterProc = nullptr;
 LRESULT CALLBACK MeterStripProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_ERASEBKGND) {
         return 1;
@@ -89,12 +88,15 @@ LRESULT CALLBACK MeterStripProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         GetClientRect(hwnd, &rc);
         HWND parent = GetParent(hwnd);
         if (parent) {
-            SendMessageW(parent, WM_APP + 20, reinterpret_cast<WPARAM>(hdc), reinterpret_cast<LPARAM>(&rc));
+            SendMessageW(parent, SettingsWindow::kMsgPaintMeters,
+                         reinterpret_cast<WPARAM>(hdc), reinterpret_cast<LPARAM>(&rc));
         }
         EndPaint(hwnd, &ps);
         return 0;
     }
-    return CallWindowProcW(g_origMeterProc, hwnd, msg, wParam, lParam);
+    auto origProc = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    return origProc ? CallWindowProcW(origProc, hwnd, msg, wParam, lParam)
+                    : DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
 } // namespace
@@ -126,6 +128,12 @@ SettingsWindow::~SettingsWindow() {
     Destroy();
 }
 
+void SettingsWindow::SetThreadCallbacks(std::function<std::string()> takeFocusUidCb,
+                                        std::function<void()> onRefreshDispatchedCb) {
+    takeFocusUidCb_ = std::move(takeFocusUidCb);
+    onRefreshDispatchedCb_ = std::move(onRefreshDispatchedCb);
+}
+
 bool SettingsWindow::Create(HINSTANCE instance) {
     if (hwnd_) {
         return true;
@@ -146,9 +154,12 @@ bool SettingsWindow::Create(HINSTANCE instance) {
     bgBrush_ = CreateSolidBrush(kColorBg);
     cardBrush_ = CreateSolidBrush(kColorCard);
     wc.hbrBackground = bgBrush_;
-    RegisterClassExW(&wc);
+    if (RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+        classRegistered_ = true;
+    }
 
-    dpi_ = win32::GetDpiForWindowSafe(nullptr);
+    const unsigned int initialDpi = win32::GetDpiForWindowSafe(nullptr);
+    dpi_ = initialDpi;
 
     RECT wr{ 0, 0, S(960), S(620) };
     constexpr DWORD kStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
@@ -170,10 +181,20 @@ bool SettingsWindow::Create(HINSTANCE instance) {
         nullptr, nullptr, instance_, this);
 
     if (!hwnd_) {
+        Destroy();
         return false;
     }
 
     dpi_ = win32::GetDpiForWindowSafe(hwnd_);
+    if (dpi_ != initialDpi) {
+        RECT adjusted{ 0, 0, S(960), S(620) };
+        AdjustWindowRect(&adjusted, kStyle, FALSE);
+        SetWindowPos(hwnd_, nullptr, 0, 0,
+                     adjusted.right - adjusted.left,
+                     adjusted.bottom - adjusted.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     CreateFonts();
     BuildControls();
     RefreshFromRegistry();
@@ -182,13 +203,22 @@ bool SettingsWindow::Create(HINSTANCE instance) {
 }
 
 void SettingsWindow::Destroy() {
-    if (hwnd_) {
-        KillTimer(hwnd_, kMeterTimerId);
-        DestroyWindow(hwnd_);
-        hwnd_ = nullptr;
+    if (meterBoxHwnd_) {
+        const LONG_PTR prevProc = GetWindowLongPtrW(meterBoxHwnd_, GWLP_USERDATA);
+        if (prevProc != 0) {
+            SetWindowLongPtrW(meterBoxHwnd_, GWLP_WNDPROC, prevProc);
+        }
+        meterBoxHwnd_ = nullptr;
     }
-    if (instance_) {
+    if (hwnd_) {
+        HWND toDestroy = hwnd_;
+        hwnd_ = nullptr;
+        KillTimer(toDestroy, kMeterTimerId);
+        DestroyWindow(toDestroy);
+    }
+    if (classRegistered_ && instance_) {
         UnregisterClassW(kWindowClassName, instance_);
+        classRegistered_ = false;
     }
     DestroyFonts();
     if (bgBrush_)   { DeleteObject(bgBrush_);   bgBrush_ = nullptr; }
@@ -389,8 +419,9 @@ void SettingsWindow::BuildControls() {
     meterBoxHwnd_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"STATIC", nullptr,
         WS_CHILD | WS_VISIBLE, rx, S(452), rw, S(98),
         hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdMeterStrip)), instance_, nullptr);
-    g_origMeterProc = reinterpret_cast<WNDPROC>(
-        SetWindowLongPtrW(meterBoxHwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&MeterStripProc)));
+    const LONG_PTR prevMeterProc = SetWindowLongPtrW(
+        meterBoxHwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&MeterStripProc));
+    SetWindowLongPtrW(meterBoxHwnd_, GWLP_USERDATA, prevMeterProc);
 
     // Footer
     statusHwnd_ = CreateWindowExW(0, L"STATIC", L"Ready — live DSP active.",
@@ -587,7 +618,7 @@ void SettingsWindow::UpdateMicInfoCard() {
             : L"OFF");
 
     wchar_t buf[96];
-    if (selectedMeters_.noiseFloorDb <= -89.0f && mode_ == ViewMode::MyMicrophone) {
+    if (snapshot_.outgoingMeters.noiseFloorDb <= -89.0f) {
         std::swprintf(buf, 96, L"Noise Floor: -- dBFS   |   %s", stateTxt);
     } else {
         std::swprintf(buf, 96, L"Noise Floor: %.1f dBFS   |   %s",
@@ -715,13 +746,13 @@ void SettingsWindow::ApplyCurrentParams(bool persist, bool forceCustomPreset) {
 
     if (mode_ == ViewMode::MyMicrophone) {
         snapshot_.outgoingParams = editingParams_;
-        registry_.UpdateOutgoingParams(editingParams_, persist);
+        registry_.UpdateOutgoingParams(editingParams_, persist, false);
         SetWindowTextW(inspectorTitleHwnd_,
             editingParams_.enabled
                 ? (editingParams_.bypass ? L"Editing: My Microphone  (BYPASSED)" : L"Editing: My Microphone  (LIVE)")
                 : L"Editing: My Microphone  (OFF — check tip on left)");
         UpdateMicInfoCard();
-    } else if (!rows_.empty()) {
+    } else if (selectedRow_ >= 0 && static_cast<std::size_t>(selectedRow_) < rows_.size()) {
         auto& row = rows_[static_cast<std::size_t>(selectedRow_)];
         row.preset = editingParams_.preset;
         row.enabled = editingParams_.enabled;
@@ -729,10 +760,18 @@ void SettingsWindow::ApplyCurrentParams(bool persist, bool forceCustomPreset) {
 
         if (row.isGlobal) {
             snapshot_.defaultParams = editingParams_;
-            registry_.UpdateDefaultParams(editingParams_, persist);
+            for (auto& other : rows_) {
+                if (!other.isGlobal && !other.hasSavedProfile) {
+                    other.preset = editingParams_.preset;
+                    other.enabled = editingParams_.enabled;
+                    other.bypass = editingParams_.bypass;
+                }
+            }
+            registry_.UpdateDefaultParams(editingParams_, persist, false);
         } else {
             row.hasSavedProfile = true;
-            registry_.UpdateUserProfile(row.uid, row.nickname, editingParams_, persist);
+            EnableWindow(resetUserBtn_, TRUE);
+            registry_.UpdateUserProfile(row.uid, row.nickname, editingParams_, persist, false);
         }
         InvalidateRect(userListHwnd_, nullptr, FALSE);
     }
@@ -959,13 +998,50 @@ LRESULT CALLBACK SettingsWindow::WindowProc(HWND hwnd, UINT msg, WPARAM wParam, 
     }
 
     if (self) {
-        return self->HandleMessage(msg, wParam, lParam);
+        const LRESULT res = self->HandleMessage(msg, wParam, lParam);
+        if (msg == WM_NCDESTROY) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        }
+        return res;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
 LRESULT SettingsWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case kMsgOpenSettings: {
+            std::string focusUid;
+            if (takeFocusUidCb_) {
+                focusUid = takeFocusUidCb_();
+            }
+            ShowAndFocus(focusUid);
+            return 0;
+        }
+
+        case kMsgRefreshState: {
+            if (onRefreshDispatchedCb_) {
+                onRefreshDispatchedCb_();
+            }
+            if (hwnd_ && IsWindowVisible(hwnd_)) {
+                if (isDraggingSlider_) {
+                    deferredRefresh_ = true;
+                } else {
+                    RefreshFromRegistry();
+                }
+            }
+            return 0;
+        }
+
+        case kMsgQuitLoop: {
+            if (hasUnsaved_) {
+                registry_.SaveNow();
+                hasUnsaved_ = false;
+            }
+            Destroy();
+            PostQuitMessage(0);
+            return 0;
+        }
+
         case WM_CTLCOLORSTATIC: {
             HDC hdc = reinterpret_cast<HDC>(wParam);
             SetBkColor(hdc, kColorBg);
@@ -973,7 +1049,7 @@ LRESULT SettingsWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return reinterpret_cast<LRESULT>(bgBrush_);
         }
 
-        case WM_APP + 20: {
+        case kMsgPaintMeters: {
             HDC hdc = reinterpret_cast<HDC>(wParam);
             const auto* rc = reinterpret_cast<const RECT*>(lParam);
             if (hdc && rc) {
@@ -1004,8 +1080,14 @@ LRESULT SettingsWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (sliders_[i].trackHwnd == target) {
                     const int pos = static_cast<int>(SendMessageW(target, TBM_GETPOS, 0, 0));
                     UpdateSliderValueText(i, pos);
-                    const bool done = (LOWORD(wParam) == TB_ENDTRACK || LOWORD(wParam) == TB_THUMBPOSITION);
-                    ApplyCurrentParams(done, true);
+                    const WORD scrollCode = LOWORD(wParam);
+                    const bool persistNow = (scrollCode == TB_ENDTRACK);
+                    isDraggingSlider_ = (scrollCode == TB_THUMBTRACK);
+                    ApplyCurrentParams(persistNow, true);
+                    if (!isDraggingSlider_ && deferredRefresh_) {
+                        deferredRefresh_ = false;
+                        RefreshFromRegistry();
+                    }
                     return 0;
                 }
             }
@@ -1054,24 +1136,26 @@ LRESULT SettingsWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                         return 0;
                     case kIdGlobalEnable: {
                         const bool en = (SendMessageW(globalEnableChk_, BM_GETCHECK, 0, 0) == BST_CHECKED);
-                        registry_.SetGlobalState(en, snapshot_.globalBypass, true);
+                        registry_.SetGlobalState(en, snapshot_.globalBypass, true, false);
                         snapshot_.globalEnabled = en;
                         UpdateStatusText(en ? L"Incoming enhancement enabled." : L"Incoming enhancement paused.");
                         return 0;
                     }
-                    case kIdGlobalBypass:
-                        registry_.ToggleGlobalBypass();
-                        snapshot_.globalBypass = !snapshot_.globalBypass;
+                    case kIdGlobalBypass: {
+                        const bool nextBypass = !snapshot_.globalBypass;
+                        registry_.SetGlobalState(snapshot_.globalEnabled, nextBypass, true, false);
+                        snapshot_.globalBypass = nextBypass;
                         UpdateHeaderButtons();
                         UpdateStatusText(snapshot_.globalBypass ? L"Global A/B Bypass ON (dry audio)." : L"Global A/B Bypass OFF (enhanced).");
                         return 0;
+                    }
                     case kIdRefresh:
                         RefreshFromRegistry();
                         UpdateStatusText(L"Channel list refreshed.");
                         return 0;
                     case kIdResetUser:
                         if (selectedRow_ > 0 && static_cast<std::size_t>(selectedRow_) < rows_.size()) {
-                            registry_.ResetUserProfile(rows_[static_cast<std::size_t>(selectedRow_)].uid, true);
+                            registry_.ResetUserProfile(rows_[static_cast<std::size_t>(selectedRow_)].uid, true, false);
                             RefreshFromRegistry();
                             UpdateStatusText(L"User profile reset to Global Defaults.");
                         }

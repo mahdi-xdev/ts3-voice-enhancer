@@ -13,6 +13,16 @@
 namespace ts3ve::win32 {
 
 std::filesystem::path GetAppDataDirectory() {
+    const DWORD needed = GetEnvironmentVariableW(L"TS3VE_DATA_DIR", nullptr, 0);
+    if (needed > 1) {
+        std::wstring overridePath(static_cast<std::size_t>(needed), L'\0');
+        const DWORD copied = GetEnvironmentVariableW(L"TS3VE_DATA_DIR", overridePath.data(), needed);
+        if (copied > 0 && copied < needed) {
+            overridePath.resize(static_cast<std::size_t>(copied));
+            return std::filesystem::path(overridePath);
+        }
+    }
+
     PWSTR appDataPath = nullptr;
     std::filesystem::path base;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appDataPath)) && appDataPath) {

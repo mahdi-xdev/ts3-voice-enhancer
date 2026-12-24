@@ -4,6 +4,7 @@
 
 #include <Windows.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <string>
@@ -43,6 +44,7 @@ private:
     DWORD threadId_ = 0;
     HWND windowHwnd_ = nullptr;
     std::string pendingFocusUid_;
+    std::atomic<bool> refreshPending_{false};
 };
 
 } // namespace ts3ve

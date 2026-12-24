@@ -72,17 +72,18 @@ public:
     RegistrySnapshot GetSnapshot() const;
     std::vector<std::pair<int, dsp::MeterSnapshot>> GetSlotMeters(const std::vector<int>& slotIndices) const;
 
-    void SetGlobalState(bool enabled, bool bypass, bool persist = true);
+    void SetGlobalState(bool enabled, bool bypass, bool persist = true, bool notifyUi = true);
     void ToggleGlobalBypass();
-    void UpdateDefaultParams(const dsp::EnhancerParams& params, bool persist = true);
+    void UpdateDefaultParams(const dsp::EnhancerParams& params, bool persist = true, bool notifyUi = true);
     void UpdateUserProfile(const std::string& uid,
                            const std::string& displayNameHint,
                            const dsp::EnhancerParams& params,
-                           bool persist = true);
-    void ResetUserProfile(const std::string& uid, bool persist = true);
+                           bool persist = true,
+                           bool notifyUi = true);
+    void ResetUserProfile(const std::string& uid, bool persist = true, bool notifyUi = true);
 
     // Outgoing microphone studio controls (v1.1).
-    void UpdateOutgoingParams(const dsp::EnhancerParams& params, bool persist = true);
+    void UpdateOutgoingParams(const dsp::EnhancerParams& params, bool persist = true, bool notifyUi = true);
     void ToggleOutgoingEnabled();
     void StartOutgoingCalibration();
     dsp::MeterSnapshot GetOutgoingMeters() const noexcept;

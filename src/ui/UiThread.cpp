@@ -4,12 +4,6 @@
 
 namespace ts3ve {
 
-namespace {
-constexpr UINT kMsgOpenSettings = WM_APP + 1;
-constexpr UINT kMsgRefreshState = WM_APP + 2;
-constexpr UINT kMsgQuitLoop     = WM_APP + 3;
-} // namespace
-
 UiThread::UiThread(ClientRegistry& registry) : registry_(registry) {}
 
 UiThread::~UiThread() {
@@ -23,6 +17,7 @@ bool UiThread::Start(HINSTANCE moduleInstance) {
     moduleInstance_ = moduleInstance;
     startDone_ = false;
     startOk_ = false;
+    refreshPending_.store(false, std::memory_order_relaxed);
 
     thread_ = std::thread(&UiThread::ThreadMain, this);
 
@@ -37,19 +32,23 @@ bool UiThread::Start(HINSTANCE moduleInstance) {
 }
 
 void UiThread::Stop() {
+    HWND hwnd = nullptr;
     DWORD tid = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!running_) {
             return;
         }
+        hwnd = windowHwnd_;
         tid = threadId_;
         windowHwnd_ = nullptr;
         running_ = false;
     }
 
-    if (tid != 0) {
-        PostThreadMessageW(tid, kMsgQuitLoop, 0, 0);
+    if (hwnd) {
+        PostMessageW(hwnd, SettingsWindow::kMsgQuitLoop, 0, 0);
+    } else if (tid != 0) {
+        PostThreadMessageW(tid, WM_QUIT, 0, 0);
     }
     if (thread_.joinable()) {
         thread_.join();
@@ -57,31 +56,29 @@ void UiThread::Stop() {
 }
 
 void UiThread::PostOpenSettings(const std::string& focusUid) {
-    DWORD tid = 0;
+    HWND hwnd = nullptr;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!running_) {
+        if (!running_ || !windowHwnd_) {
             return;
         }
         pendingFocusUid_ = focusUid;
-        tid = threadId_;
+        hwnd = windowHwnd_;
     }
-    if (tid != 0) {
-        PostThreadMessageW(tid, kMsgOpenSettings, 0, 0);
-    }
+    PostMessageW(hwnd, SettingsWindow::kMsgOpenSettings, 0, 0);
 }
 
 void UiThread::PostNotifyStateChanged() {
-    DWORD tid = 0;
+    HWND hwnd = nullptr;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!running_) {
+        if (!running_ || !windowHwnd_) {
             return;
         }
-        tid = threadId_;
+        hwnd = windowHwnd_;
     }
-    if (tid != 0) {
-        PostThreadMessageW(tid, kMsgRefreshState, 0, 0);
+    if (!refreshPending_.exchange(true, std::memory_order_acq_rel)) {
+        PostMessageW(hwnd, SettingsWindow::kMsgRefreshState, 0, 0);
     }
 }
 
@@ -91,6 +88,17 @@ void UiThread::ThreadMain() {
     PeekMessageW(&initMsg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
 
     SettingsWindow window(registry_);
+    window.SetThreadCallbacks(
+        [this]() -> std::string {
+            std::lock_guard<std::mutex> lock(mutex_);
+            std::string uid = std::move(pendingFocusUid_);
+            pendingFocusUid_.clear();
+            return uid;
+        },
+        [this]() {
+            refreshPending_.store(false, std::memory_order_release);
+        });
+
     const bool created = window.Create(moduleInstance_);
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -108,27 +116,6 @@ void UiThread::ThreadMain() {
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (msg.hwnd == nullptr) {
-            if (msg.message == kMsgQuitLoop) {
-                break;
-            }
-            if (msg.message == kMsgOpenSettings) {
-                std::string uid;
-                {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    uid = std::move(pendingFocusUid_);
-                    pendingFocusUid_.clear();
-                }
-                window.ShowAndFocus(uid);
-                continue;
-            }
-            if (msg.message == kMsgRefreshState) {
-                if (IsWindowVisible(window.Handle())) {
-                    window.RefreshFromRegistry();
-                }
-                continue;
-            }
-        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

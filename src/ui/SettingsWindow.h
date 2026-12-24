@@ -6,6 +6,7 @@
 #include <Windows.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -16,11 +17,19 @@ namespace ts3ve {
 // Zero external UI frameworks; double-buffered GDI meters refreshed via WM_TIMER.
 class SettingsWindow {
 public:
+    static constexpr UINT kMsgOpenSettings = WM_APP + 1;
+    static constexpr UINT kMsgRefreshState = WM_APP + 2;
+    static constexpr UINT kMsgQuitLoop     = WM_APP + 3;
+    static constexpr UINT kMsgPaintMeters  = WM_APP + 20;
+
     explicit SettingsWindow(ClientRegistry& registry);
     ~SettingsWindow();
 
     SettingsWindow(const SettingsWindow&) = delete;
     SettingsWindow& operator=(const SettingsWindow&) = delete;
+
+    void SetThreadCallbacks(std::function<std::string()> takeFocusUidCb,
+                            std::function<void()> onRefreshDispatchedCb);
 
     bool Create(HINSTANCE instance);
     void Destroy();
@@ -87,6 +96,10 @@ private:
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     unsigned int dpi_ = 96;
+    bool classRegistered_ = false;
+
+    std::function<std::string()> takeFocusUidCb_;
+    std::function<void()> onRefreshDispatchedCb_;
 
     HFONT fontNormal_ = nullptr;
     HFONT fontBold_ = nullptr;
@@ -139,6 +152,8 @@ private:
     int selectedRow_ = 0; // 0 = Global Defaults
     dsp::EnhancerParams editingParams_{};
     bool updatingControls_ = false;
+    bool isDraggingSlider_ = false;
+    bool deferredRefresh_ = false;
     bool hasUnsaved_ = false;
     dsp::MeterSnapshot selectedMeters_{};
 };

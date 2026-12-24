@@ -1,6 +1,7 @@
 #include "plugin/ClientRegistry.h"
 
 #include "common/Logger.h"
+#include "common/Win32Helpers.h"
 
 #include <teamspeak/public_definitions.h>
 
@@ -89,6 +90,9 @@ void ClientRegistry::RefreshServer(std::uint64_t schId) {
         {
             std::lock_guard<std::mutex> lock(mutex_);
             servers_.erase(schId);
+            if (activeServerId_ == schId) {
+                activeServerId_ = servers_.empty() ? 0 : servers_.begin()->first;
+            }
         }
         streamPool_.UnbindServer(schId);
         Notify();
@@ -98,6 +102,9 @@ void ClientRegistry::RefreshServer(std::uint64_t schId) {
     const auto settingsSnap = store_.Snapshot();
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (activeServerId_ == 0) {
+            activeServerId_ = schId;
+        }
         auto& server = servers_[schId];
         server.serverName = std::move(serverName);
         server.channelName = std::move(channelName);
@@ -167,6 +174,9 @@ void ClientRegistry::HandleServerStop(std::uint64_t schId) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         servers_.erase(schId);
+        if (activeServerId_ == schId) {
+            activeServerId_ = servers_.empty() ? 0 : servers_.begin()->first;
+        }
     }
     streamPool_.UnbindServer(schId);
     Notify();
@@ -179,6 +189,7 @@ void ClientRegistry::HandleDisplayNameChanged(std::uint64_t schId,
     if (!displayName || clientId == 0) {
         return;
     }
+    const auto settingsSnap = store_.Snapshot();
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -187,8 +198,13 @@ void ClientRegistry::HandleDisplayNameChanged(std::uint64_t schId,
             auto cIt = sIt->second.clients.find(clientId);
             if (cIt != sIt->second.clients.end()) {
                 cIt->second.nickname = displayName;
-                if (uid && uid[0] != '\0') {
+                if (uid && uid[0] != '\0' && cIt->second.uid != uid) {
                     cIt->second.uid = uid;
+                    cIt->second.hasSavedProfile =
+                        settingsSnap.userProfiles.find(cIt->second.uid) != settingsSnap.userProfiles.end();
+                    cIt->second.activeParams = settings::ResolveParamsForUid(settingsSnap, cIt->second.uid);
+                    cIt->second.slotIndex = streamPool_.BindOrUpdateSlot(
+                        schId, cIt->second.clientId, cIt->second.activeParams, false);
                 }
                 changed = true;
             }
@@ -225,12 +241,14 @@ void ClientRegistry::ClearAll() {
 
 RegistrySnapshot ClientRegistry::GetSnapshot() const {
     const auto settingsSnap = store_.Snapshot();
+    const auto nowTick = win32::GetMonotonicTickMs();
     RegistrySnapshot snap;
     snap.globalEnabled = settingsSnap.globalEnabled;
     snap.globalBypass = settingsSnap.globalBypass;
     snap.defaultParams = settingsSnap.defaultParams;
     snap.outgoingParams = settingsSnap.outgoingParams;
     snap.outgoingMeters = streamPool_.GetOutgoingMeters();
+    dsp::DecayMetersForIdle(snap.outgoingMeters, nowTick);
     snap.outgoingCalibrating = streamPool_.IsOutgoingCalibrating();
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -257,6 +275,7 @@ RegistrySnapshot ClientRegistry::GetSnapshot() const {
             cv.slotIndex = tc.slotIndex;
             cv.activeParams = tc.activeParams;
             cv.meters = streamPool_.GetSlotMeters(tc.slotIndex);
+            dsp::DecayMetersForIdle(cv.meters, nowTick);
             snap.clients.push_back(std::move(cv));
         }
         std::sort(snap.clients.begin(), snap.clients.end(), [](const ClientView& a, const ClientView& b) {
@@ -277,17 +296,20 @@ RegistrySnapshot ClientRegistry::GetSnapshot() const {
 }
 
 std::vector<std::pair<int, dsp::MeterSnapshot>> ClientRegistry::GetSlotMeters(const std::vector<int>& slotIndices) const {
+    const auto nowTick = win32::GetMonotonicTickMs();
     std::vector<std::pair<int, dsp::MeterSnapshot>> out;
     out.reserve(slotIndices.size());
     for (int idx : slotIndices) {
         if (idx >= 0) {
-            out.emplace_back(idx, streamPool_.GetSlotMeters(idx));
+            auto m = streamPool_.GetSlotMeters(idx);
+            dsp::DecayMetersForIdle(m, nowTick);
+            out.emplace_back(idx, m);
         }
     }
     return out;
 }
 
-void ClientRegistry::SetGlobalState(bool enabled, bool bypass, bool persist) {
+void ClientRegistry::SetGlobalState(bool enabled, bool bypass, bool persist, bool notifyUi) {
     auto s = store_.Snapshot();
     s.globalEnabled = enabled;
     s.globalBypass = bypass;
@@ -300,15 +322,17 @@ void ClientRegistry::SetGlobalState(bool enabled, bool bypass, bool persist) {
             Logger::Instance().Warn("Registry", "Failed to persist global state: " + err);
         }
     }
-    Notify();
+    if (notifyUi) {
+        Notify();
+    }
 }
 
 void ClientRegistry::ToggleGlobalBypass() {
     const auto s = store_.Snapshot();
-    SetGlobalState(s.globalEnabled, !s.globalBypass, true);
+    SetGlobalState(s.globalEnabled, !s.globalBypass, true, true);
 }
 
-void ClientRegistry::UpdateDefaultParams(const dsp::EnhancerParams& params, bool persist) {
+void ClientRegistry::UpdateDefaultParams(const dsp::EnhancerParams& params, bool persist, bool notifyUi) {
     auto s = store_.Snapshot();
     s.defaultParams = params;
     dsp::ClampEnhancerParams(s.defaultParams);
@@ -325,13 +349,16 @@ void ClientRegistry::UpdateDefaultParams(const dsp::EnhancerParams& params, bool
             Logger::Instance().Warn("Registry", "Failed to persist default params: " + err);
         }
     }
-    Notify();
+    if (notifyUi) {
+        Notify();
+    }
 }
 
 void ClientRegistry::UpdateUserProfile(const std::string& uid,
                                        const std::string& displayNameHint,
                                        const dsp::EnhancerParams& params,
-                                       bool persist) {
+                                       bool persist,
+                                       bool notifyUi) {
     if (uid.empty()) {
         return;
     }
@@ -354,10 +381,12 @@ void ClientRegistry::UpdateUserProfile(const std::string& uid,
             Logger::Instance().Warn("Registry", "Failed to persist user profile: " + err);
         }
     }
-    Notify();
+    if (notifyUi) {
+        Notify();
+    }
 }
 
-void ClientRegistry::ResetUserProfile(const std::string& uid, bool persist) {
+void ClientRegistry::ResetUserProfile(const std::string& uid, bool persist, bool notifyUi) {
     if (uid.empty()) {
         return;
     }
@@ -376,10 +405,12 @@ void ClientRegistry::ResetUserProfile(const std::string& uid, bool persist) {
             Logger::Instance().Warn("Registry", "Failed to reset user profile: " + err);
         }
     }
-    Notify();
+    if (notifyUi) {
+        Notify();
+    }
 }
 
-void ClientRegistry::UpdateOutgoingParams(const dsp::EnhancerParams& params, bool persist) {
+void ClientRegistry::UpdateOutgoingParams(const dsp::EnhancerParams& params, bool persist, bool notifyUi) {
     auto s = store_.Snapshot();
     s.outgoingParams = params;
     dsp::ClampEnhancerParams(s.outgoingParams);
@@ -392,13 +423,15 @@ void ClientRegistry::UpdateOutgoingParams(const dsp::EnhancerParams& params, boo
             Logger::Instance().Warn("Registry", "Failed to persist outgoing mic params: " + err);
         }
     }
-    Notify();
+    if (notifyUi) {
+        Notify();
+    }
 }
 
 void ClientRegistry::ToggleOutgoingEnabled() {
     auto s = store_.Snapshot();
     s.outgoingParams.enabled = !s.outgoingParams.enabled;
-    UpdateOutgoingParams(s.outgoingParams, true);
+    UpdateOutgoingParams(s.outgoingParams, true, true);
 }
 
 void ClientRegistry::StartOutgoingCalibration() {
@@ -407,7 +440,9 @@ void ClientRegistry::StartOutgoingCalibration() {
 }
 
 dsp::MeterSnapshot ClientRegistry::GetOutgoingMeters() const noexcept {
-    return streamPool_.GetOutgoingMeters();
+    auto m = streamPool_.GetOutgoingMeters();
+    dsp::DecayMetersForIdle(m, win32::GetMonotonicTickMs());
+    return m;
 }
 
 bool ClientRegistry::IsOutgoingCalibrating() const noexcept {
