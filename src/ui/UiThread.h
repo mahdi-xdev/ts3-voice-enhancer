@@ -1,15 +1,18 @@
 #pragma once
 
+#include "ui/SettingsWindow.h"
+
 #include <Windows.h>
 
-#include <cstdint>
+#include <condition_variable>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace ts3ve {
 
-class ClientRegistry;
-
-// Lightweight native Win32 UI thread interface (full window implemented in Commit 5).
+// Runs the native Win32 SettingsWindow on a dedicated message-loop thread
+// so TeamSpeak's Qt UI thread is never blocked.
 class UiThread {
 public:
     explicit UiThread(ClientRegistry& registry);
@@ -25,9 +28,21 @@ public:
     void PostNotifyStateChanged();
 
 private:
+    void ThreadMain();
+
     ClientRegistry& registry_;
     HINSTANCE moduleInstance_ = nullptr;
+
+    std::thread thread_;
+    std::mutex mutex_;
+    std::condition_variable readyCv_;
+    bool startDone_ = false;
+    bool startOk_ = false;
     bool running_ = false;
+
+    DWORD threadId_ = 0;
+    HWND windowHwnd_ = nullptr;
+    std::string pendingFocusUid_;
 };
 
 } // namespace ts3ve

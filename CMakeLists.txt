@@ -101,6 +101,7 @@ if(TS3VE_BUILD_PLUGIN)
         src/plugin/ClientRegistry.cpp
         src/plugin/PluginLifecycle.cpp
         src/plugin/PluginExports.cpp
+        src/ui/SettingsWindow.cpp
         src/ui/UiThread.cpp
         resources/ts3_voice_enhancer.rc
     )
