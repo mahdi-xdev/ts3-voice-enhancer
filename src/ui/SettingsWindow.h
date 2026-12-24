@@ -12,15 +12,16 @@
 
 namespace ts3ve {
 
-// Strictly native Win32 Per-Monitor-DPI-aware studio console.
+// Strictly native Win32 Per-Monitor-DPI-aware dark studio console.
 // Dual mode: Incoming Per-User DSP + Outgoing Microphone Broadcast Chain.
-// Zero external UI frameworks; double-buffered GDI meters refreshed via WM_TIMER.
+// Default "Simple" view with live active-processing status, one-click preset pills,
+// and 3 macro controls; optional "Advanced DSP" view with all 8 stages & 14 sliders.
+// Pure C++17 + Win32 GDI/DIB rendering — zero external UI libraries or DLL dependencies.
 class SettingsWindow {
 public:
     static constexpr UINT kMsgOpenSettings = WM_APP + 1;
     static constexpr UINT kMsgRefreshState = WM_APP + 2;
     static constexpr UINT kMsgQuitLoop     = WM_APP + 3;
-    static constexpr UINT kMsgPaintMeters  = WM_APP + 20;
 
     explicit SettingsWindow(ClientRegistry& registry);
     ~SettingsWindow();
@@ -44,6 +45,26 @@ private:
         MyMicrophone,
     };
 
+    enum class HitId : int {
+        None = 0,
+        TabIncoming,
+        TabMyMic,
+        GlobalIncomingToggle,
+        ResetUserBtn,
+        RefreshBtn,
+        CalibrateBtn,
+        ChainEnableSwitch,
+        ChainBypassSwitch,
+        PresetFirst = 100, // 100..105 for Natural..Broadcast
+        StageFirst = 200,  // 200..207 for HPF..Limiter
+        SimpleDenoiseToggle,
+        SimpleSliderFirst = 300, // 300..302
+        AdvSliderFirst = 400,    // 400..413
+        ToggleAdvancedBtn,
+        SaveBtn,
+        CloseBtn,
+    };
+
     struct ListRow {
         bool isGlobal = false;
         std::string uid;
@@ -56,106 +77,129 @@ private:
         dsp::MeterSnapshot meters{};
     };
 
+    struct HitRect {
+        HitId id = HitId::None;
+        RECT rc{};
+        bool enabled = true;
+    };
+
     struct SliderSpec {
-        int id;
-        const wchar_t* label;
-        int minVal;
-        int maxVal;
-        float scale;
-        const wchar_t* unit;
-        HWND labelHwnd = nullptr;
-        HWND trackHwnd = nullptr;
-        HWND valueHwnd = nullptr;
+        HitId hitId = HitId::None;
+        const wchar_t* label = L"";
+        const wchar_t* hint = L"";
+        float minVal = 0.0f;
+        float maxVal = 1.0f;
+        float step = 0.1f;
+        int decimals = 1;
+        const wchar_t* unit = L"";
+        bool showSign = false;
+        bool isKHz = false;
+        bool isRatio = false;
+        RECT trackRc{};
+        RECT rowRc{};
+    };
+
+    struct LiveStatus {
+        enum class State {
+            Active,   // Emerald green: audio callbacks arriving and voice actively enhanced
+            Standby,  // Cyan: callbacks arriving / channel ready, waiting for speech
+            Bypassed, // Amber: A/B bypass ON (original unprocessed audio)
+            Off,      // Slate: enhancer turned OFF / paused
+        };
+        State state = State::Off;
+        const wchar_t* badge = L"OFF";
+        std::wstring headline;
+        std::wstring detail;
     };
 
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
-    void BuildControls();
     int S(int px) const noexcept { return MulDiv(px, static_cast<int>(dpi_), 96); }
     void CreateFonts();
     void DestroyFonts();
+    void ApplyDarkTitleBar();
+    void LayoutUserList();
+    void EnsureBackBuffer(int w, int h);
+    void ReleaseBackBuffer();
 
     void SwitchMode(ViewMode mode);
     void PopulateUserList(const std::string& preferredUid);
     void LoadInspectorFromSelection();
-    void UpdateInspectorControls(const dsp::EnhancerParams& p);
-    void UpdateSliderValueText(std::size_t index, int rawPos);
-    dsp::EnhancerParams ReadParamsFromControls(dsp::PresetId presetOverride) const;
     void ApplyCurrentParams(bool persist, bool forceCustomPreset);
-    void UpdateHeaderButtons();
-    void UpdateMicInfoCard();
+    void ApplyPreset(dsp::PresetId preset);
     void UpdateStatusText(const wchar_t* text);
     void HandleMeterTimer();
 
+    LiveStatus ComputeLiveStatus(std::uint64_t nowTickMs) const;
+    float GetSliderValue(HitId id) const noexcept;
+    void SetSliderValue(HitId id, float value) noexcept;
+    std::wstring FormatSliderValue(const SliderSpec& spec, float value) const;
+    float SliderPosToValue(const SliderSpec& spec, int clientX) const noexcept;
+
+    void HandleClick(HitId id, POINT pt);
+    void HandleSliderDrag(int clientX, bool commitPersist);
+    HitId HitTest(POINT pt) const noexcept;
+    const SliderSpec* FindSlider(HitId id) const noexcept;
+    void AddHit(HitId id, const RECT& rc, bool enabled = true);
+
+    void PaintCanvas(HDC targetDc, int clientW, int clientH);
+    void DrawRoundedBox(const RECT& rc, float radius, COLORREF fill, COLORREF border, float borderW = 1.0f);
+    void DrawCircleAA(float cx, float cy, float radius, COLORREF fill, COLORREF border = 0, float borderW = 0.0f, float alpha = 1.0f);
+    void DrawTextLine(HDC hdc, const RECT& rc, const wchar_t* text, HFONT font, COLORREF color, UINT format);
+    void DrawPillButton(HDC hdc, const RECT& rc, const wchar_t* text, HitId id, bool active, bool primary, bool enabled, HFONT font, float radius = 6.0f);
+    void DrawToggleSwitch(HDC hdc, const RECT& rc, bool on, bool hover, COLORREF onColor);
+    void DrawSliderWidget(HDC hdc, const SliderSpec& spec, bool isSimple);
+    void DrawMeterBar(HDC hdc, const RECT& rc, float ratio, COLORREF fg, COLORREF bg);
     void DrawListItem(const DRAWITEMSTRUCT* dis);
-    void DrawMeterStrip(HDC hdc, const RECT& rc);
-    static void FillMeterBar(HDC hdc, const RECT& rc, float ratio, COLORREF fg, COLORREF bg);
 
     ClientRegistry& registry_;
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
+    HWND userListHwnd_ = nullptr;
     unsigned int dpi_ = 96;
     bool classRegistered_ = false;
 
     std::function<std::string()> takeFocusUidCb_;
     std::function<void()> onRefreshDispatchedCb_;
 
-    HFONT fontNormal_ = nullptr;
+    // Native GDI fonts & dark brush for the embedded ListBox
+    HFONT fontTitle_ = nullptr;
+    HFONT fontHeading_ = nullptr;
+    HFONT fontBody_ = nullptr;
     HFONT fontBold_ = nullptr;
     HFONT fontSmall_ = nullptr;
-    HBRUSH bgBrush_ = nullptr;
-    HBRUSH cardBrush_ = nullptr;
+    HFONT fontTiny_ = nullptr;
+    HBRUSH listBgBrush_ = nullptr;
 
-    // Header & mode selector
-    HWND headerSubHwnd_ = nullptr;
-    HWND globalEnableChk_ = nullptr;
-    HWND globalBypassBtn_ = nullptr;
-    HWND modeIncomingBtn_ = nullptr;
-    HWND modeMicBtn_ = nullptr;
+    // 32-bit top-down DIB back buffer for flicker-free anti-aliased rendering
+    HDC memDc_ = nullptr;
+    HBITMAP dibBmp_ = nullptr;
+    HGDIOBJ oldDibBmp_ = nullptr;
+    std::uint32_t* dibPixels_ = nullptr;
+    int dibW_ = 0;
+    int dibH_ = 0;
 
-    // Left panel: Incoming mode
-    HWND listLabelHwnd_ = nullptr;
-    HWND userListHwnd_ = nullptr;
-    HWND resetUserBtn_ = nullptr;
-    HWND refreshBtn_ = nullptr;
-
-    // Left panel: My Microphone mode
-    HWND micCardTitleHwnd_ = nullptr;
-    HWND micTipHwnd_ = nullptr;
-    HWND micCalibBtn_ = nullptr;
-    HWND micFloorHwnd_ = nullptr;
-
-    // Right panel: shared studio inspector
-    HWND inspectorTitleHwnd_ = nullptr;
-    HWND presetCombo_ = nullptr;
-    HWND chkEnabled_ = nullptr;
-    HWND chkBypass_ = nullptr;
-    HWND chkHpf_ = nullptr;
-    HWND chkDenoise_ = nullptr;
-    HWND chkGate_ = nullptr;
-    HWND chkLpf_ = nullptr;
-    HWND chkDeEsser_ = nullptr;
-    HWND chkAgc_ = nullptr;
-    HWND chkComp_ = nullptr;
-    HWND chkLimiter_ = nullptr;
-    HWND meterBoxHwnd_ = nullptr;
-    HWND saveBtn_ = nullptr;
-    HWND closeBtn_ = nullptr;
-    HWND statusHwnd_ = nullptr;
-
-    std::vector<SliderSpec> sliders_;
+    std::vector<HitRect> hitRects_;
+    std::vector<SliderSpec> simpleSliders_;
+    std::vector<SliderSpec> advSliders_;
     std::vector<ListRow> rows_;
     RegistrySnapshot snapshot_{};
 
     ViewMode mode_ = ViewMode::IncomingUsers;
+    bool advancedView_ = false;
     int selectedRow_ = 0; // 0 = Global Defaults
     dsp::EnhancerParams editingParams_{};
-    bool updatingControls_ = false;
-    bool isDraggingSlider_ = false;
+    dsp::MeterSnapshot selectedMeters_{};
+
+    HitId hoveredId_ = HitId::None;
+    HitId draggingSlider_ = HitId::None;
     bool deferredRefresh_ = false;
     bool hasUnsaved_ = false;
-    dsp::MeterSnapshot selectedMeters_{};
+    bool wasCalibrating_ = false;
+    std::uint64_t calibStartTickMs_ = 0;
+    std::uint64_t pulsePhaseTickMs_ = 0;
+    std::wstring statusText_ = L"Ready — live DSP engine loaded.";
 };
 
 } // namespace ts3ve
