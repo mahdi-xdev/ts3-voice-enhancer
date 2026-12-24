@@ -19,13 +19,16 @@
 
 > **Important:** `onEditCapturedVoiceDataEvent` runs *after* TeamSpeak's built-in capture preprocessors. To avoid double-processing artifacts:
 > 1. Open **Tools → Options → Capture** in TeamSpeak.
-> 2. **Disable** Noise Suppression and **Disable** Automatic Gain Control (AGC). *(Echo Cancellation is optional if you use speakers.)*
+> 2. Under **Digital Signal Processing**, turn **OFF** **Remove background noise**.
+> 3. *(Optional)* Turn **OFF** **Typing attenuation** so TS3 does not duck your speech while typing.
+> 4. If you wear headphones, keep **Echo cancellation** and **Echo reduction (Ducking)** **OFF** *(enable them only if you use speakers)*.
 
 Then inside **TS3 Voice Enhancer → My Microphone**:
-1. Click **Calibrate Room Noise (2s)** and stay silent for 2 seconds so the FFT denoiser learns your fan/AC/hiss floor accurately.
-2. Choose **Broadcast** (or **Studio**) preset.
-3. Check **Enabled** and watch live `IN`, `OUT`, `NR` (Noise Reduction), and `GR` (Comp + Limiter) meters.
-4. Use **Plugins → TS3 Voice Enhancer → Toggle My Mic Enhancer** for quick toggling.
+1. Click **Calibrate Room Noise (2s)** and stay silent for 2 seconds so the FFT denoiser learns your fan/AC/hiss floor accurately (a live progress bar fills inside the button).
+2. Choose **Broadcast** (or **Studio**) preset pill.
+3. Toggle the switch in the status card to **ENABLED** and make sure **A/B** says **Enhanced** (not **Bypassed**).
+4. Click **Begin Test** in **Options → Capture** (or talk in a channel) to verify the status badge turns green (**ACTIVE**) with live `IN`, `OUT`, `NR` (Noise Reduction), and `GR` (Comp + Limiter) meters.
+5. Use **Plugins → TS3 Voice Enhancer → Toggle My Mic Enhancer** for quick toggling.
 
 ## Persistent Data & Logs
 

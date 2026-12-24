@@ -14,9 +14,10 @@
 
 ## Highlights / ویژگی‌های کلیدی
 
-- **Dual-Direction Studio Console (`v1.1.0`)**
+- **Dual-Direction Dark Studio Console (`v1.1.0`)**
+  - **Live Status & Simple/Advanced Views:** Opens in a clean dark theme matching TeamSpeak 3 with a real-time **ACTIVE / STANDBY / BYPASSED / OFF** indicator (callback age + processed frames), 6 one-click preset pills, 3 quick macro sliders, and a toggleable **Advanced DSP** view (all 8 stages & 14 sliders).
   - **Incoming Users:** Hooks `onEditPlaybackVoiceDataEvent` (`48 kHz / 16-bit PCM`) per remote speaker, storing profiles persistently by `CLIENT_UNIQUE_IDENTIFIER`.
-  - **My Microphone (Outgoing):** Hooks `onEditCapturedVoiceDataEvent` (`*edited = 1` only when active), disabled by default until you disable TS3's built-in NS/AGC, with **2-second room noise calibration**.
+  - **My Microphone (Outgoing):** Hooks `onEditCapturedVoiceDataEvent` (`*edited = 1` only when active), disabled by default until you turn off TS3's built-in **Remove background noise**, with **2-second room noise calibration** progress bar.
 - **Pure Native C++17 Studio DSP Chain**
   `Input Trim → HPF → FFT Spectral Denoise → Hysteresis Noise Gate → Warmth Low-Shelf → De-Mud (280 Hz) → Clarity (3.2 kHz) → LPF → Split-Band De-Esser (6.2 kHz) → Speech-Aware Auto-Leveler → Soft-Knee Vocal Compressor → O(1) Lookahead Limiter → 5 ms A/B Crossfade`
 - **Built-In Presets:** `Natural`, `Clarity`, `Anti-Boom`, `Whisper Boost`, `Studio`, `Broadcast`, and `Custom`.
@@ -42,7 +43,7 @@
 2. Copy `ts3_voice_enhancer.dll` (x64) to `%APPDATA%\TS3Client\plugins`.
 3. Open TeamSpeak 3 → **Tools → Options → Addons** (`Alt+P`) → enable **TS3 Voice Enhancer** (`API 26`).
 4. Open **Plugins → TS3 Voice Enhancer → Open Voice Enhancer...**.
-5. For **My Microphone**, disable TeamSpeak's built-in **Noise Suppression** & **AGC** under **Options → Capture**, click **Calibrate Room Noise (2s)**, select **Broadcast**, and check **Enabled**.
+5. For **My Microphone**, open **Tools → Options → Capture**, and under **Digital Signal Processing** turn OFF **Remove background noise** *(optionally turn OFF **Typing attenuation**; keep Echo options off if wearing headphones)*. Then click **Calibrate Room Noise (2s)**, select **Broadcast**, toggle **Enabled** ON, and use **Begin Test** in Capture (or speak in a channel) to watch the **ACTIVE** indicator turn green.
 
 ### Build & Test (Windows x64)
 ```powershell
@@ -64,9 +65,10 @@ ctest --test-dir build -C Release --output-on-failure
 2. فایل `ts3_voice_enhancer.dll` را در مسیر `%APPDATA%\TS3Client\plugins` کپی کنید.
 3. از `Tools → Options → Addons` (`Alt+P`) پلاگین **TS3 Voice Enhancer** را فعال کنید.
 4. در تب **Incoming Users** می‌توانید پروفایل جداگانه برای هر کاربر ذخیره کنید و در تب **My Microphone**:
-   - ابتدا در `Tools → Options → Capture` گزینه‌های **Noise Suppression** و **AGC** داخلی TeamSpeak را خاموش کنید.
+   - ابتدا در `Tools → Options → Capture` زیر بخش **Digital Signal Processing** گزینه **Remove background noise** را خاموش کنید *(خاموش کردن **Typing attenuation** اختیاری است؛ اگر هدست/هدفون دارید گزینه‌های Echo هم خاموش بمانند)*.
    - ۲ ثانیه سکوت کنید و **Calibrate Room Noise (2s)** را بزنید.
-   - پریست **Broadcast** (یا **Studio**) را انتخاب کرده و **Enabled** را روشن کنید.
+   - پریست **Broadcast** (یا **Studio**) را انتخاب کرده و کلید **ENABLED** را روشن کنید.
+   - برای دیدن عملکرد زنده، در همان صفحه Capture روی **Begin Test** کلیک کنید یا داخل چنل صحبت کنید تا نشانگر **ACTIVE** سبز شود.
 
 ---
 
