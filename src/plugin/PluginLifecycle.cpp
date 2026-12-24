@@ -218,8 +218,11 @@ void ProcessOutgoingAudio(std::uint64_t schId,
     g_audioInFlight.fetch_add(1, std::memory_order_acq_rel);
     if (auto* pool = g_audioPool.load(std::memory_order_acquire)) {
         if (pool->ProcessOutgoingPcm16(samples, sampleCount, channels, win32::GetMonotonicTickMs())) {
+            // TeamSpeak's `edited` parameter is a bitmask:
+            //   bit 0 (0x1) = samples buffer was modified by plugin
+            //   bit 1 (0x2) = packet is scheduled to be transmitted (clearing it mutes the mic!)
             if (edited) {
-                *edited = 1;
+                *edited |= 1;
             }
         }
     }

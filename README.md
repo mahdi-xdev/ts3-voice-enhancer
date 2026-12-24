@@ -17,7 +17,7 @@
 - **Dual-Direction Dark Studio Console (`v1.1.0`)**
   - **Live Status & Simple/Advanced Views:** Opens in a clean dark theme matching TeamSpeak 3 with a real-time **ACTIVE / STANDBY / BYPASSED / OFF** indicator (callback age + processed frames), 6 one-click preset pills, 3 quick macro sliders, and a toggleable **Advanced DSP** view (all 8 stages & 14 sliders).
   - **Incoming Users:** Hooks `onEditPlaybackVoiceDataEvent` (`48 kHz / 16-bit PCM`) per remote speaker, storing profiles persistently by `CLIENT_UNIQUE_IDENTIFIER`.
-  - **My Microphone (Outgoing):** Hooks `onEditCapturedVoiceDataEvent` (`*edited = 1` only when active), disabled by default until you turn off TS3's built-in **Remove background noise**, with **2-second room noise calibration** progress bar.
+  - **My Microphone (Outgoing):** Hooks `onEditCapturedVoiceDataEvent` (`*edited |= 1`, preserving bit 1 transmit flag), disabled by default until you turn off TS3's built-in **Remove background noise**, with **2-second room noise calibration** progress bar.
 - **Pure Native C++17 Studio DSP Chain**
   `Input Trim → HPF → FFT Spectral Denoise → Hysteresis Noise Gate → Warmth Low-Shelf → De-Mud (280 Hz) → Clarity (3.2 kHz) → LPF → Split-Band De-Esser (6.2 kHz) → Speech-Aware Auto-Leveler → Soft-Knee Vocal Compressor → O(1) Lookahead Limiter → 5 ms A/B Crossfade`
 - **Built-In Presets:** `Natural`, `Clarity`, `Anti-Boom`, `Whisper Boost`, `Studio`, `Broadcast`, and `Custom`.

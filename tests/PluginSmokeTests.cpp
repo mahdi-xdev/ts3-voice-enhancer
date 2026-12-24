@@ -239,18 +239,24 @@ int main(int argc, char** argv) {
     }
     Check(playBuf != origVoice, "Incoming playback hook must actively enhance bound channel peer audio");
 
-    // Outgoing capture hook starts disabled by default (*edited must stay 0, buffer untouched).
+    // Outgoing capture hook starts disabled by default (edited bitmask must remain unchanged).
     auto capBuf = origVoice;
-    int edited = 0;
+    int edited = 2; // bit 1 (0x2) = TeamSpeak marked this frame for transmission
     fnCapture(1, capBuf.data(), 960, 1, &edited);
-    Check(edited == 0, "Outgoing mic capture must leave *edited == 0 while disabled");
+    Check(edited == 2, "Outgoing mic capture must preserve edited=2 (send, unmodified) while disabled");
     Check(capBuf == origVoice, "Outgoing mic capture must leave PCM samples untouched while disabled");
 
-    // Enable outgoing mic via menu item event (kMenuToggleMyMic = 3) and verify capture processing activates.
+    // Enable outgoing mic via menu item event (kMenuToggleMyMic = 5) and verify bitmask contract:
+    //   - bit 0 (0x1) MUST be set (samples modified)
+    //   - bit 1 (0x2) MUST be preserved (2 -> 3 when transmitting, 0 -> 1 when silent)
     fnMenuEvent(1, PLUGIN_MENU_TYPE_GLOBAL, ts3ve::plugin::kMenuToggleMyMic, 0);
+    edited = 2;
+    fnCapture(1, capBuf.data(), 960, 1, &edited);
+    Check(edited == 3, "Outgoing mic capture must set bit 0 AND preserve bit 1 (2 -> 3) when transmitting");
+
     edited = 0;
     fnCapture(1, capBuf.data(), 960, 1, &edited);
-    Check(edited == 1, "Outgoing mic capture must set *edited == 1 when enabled");
+    Check(edited == 1, "Outgoing mic capture must set bit 0 without forcing transmit bit (0 -> 1) when silent");
 
     // Exercise live display-name/UID update event.
     fnDispName(1, 7, "RemoteSpeakerRenamed", "peerUidBase64==");

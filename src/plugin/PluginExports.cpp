@@ -336,8 +336,8 @@ PLUGINS_EXPORTDLL void ts3plugin_onEditPlaybackVoiceDataEvent(uint64 serverConne
 }
 
 // High-frequency outgoing microphone capture callback (48 kHz, 16-bit PCM).
-// Runs after TeamSpeak's built-in capture preprocessors; sets *edited = 1 only
-// when outgoing enhancement is enabled and actively processed the buffer.
+// Runs after TeamSpeak's built-in capture preprocessors; sets bit 0 (*edited |= 1)
+// when outgoing enhancement modifies the buffer while preserving bit 1 (transmit flag).
 PLUGINS_EXPORTDLL void ts3plugin_onEditCapturedVoiceDataEvent(uint64 serverConnectionHandlerID,
                                                               short* samples,
                                                               int sampleCount,

@@ -45,7 +45,7 @@ TS3 Voice Enhancer (`v1.1.0`) uses a strictly native three-layer separation desi
 | Thread | Responsibilities | Allocation / Locks |
 | :--- | :--- | :--- |
 | **TS3 Playback Audio Thread** (`onEditPlaybackVoiceDataEvent`) | Scans 64 pre-allocated `StreamPool` slots with separate `bindingSeq` & `paramSeq` SeqLocks, processes per-client `VoiceChain`, updates relaxed atomic meters. | **Zero** alloc, **zero** mutex, **zero** TS3 SDK calls |
-| **TS3 Capture Audio Thread** (`onEditCapturedVoiceDataEvent`) | Reads outgoing `EnhancerParams` via wait-free `outgoingSeq_` SeqLock, processes `OutgoingChain()`, sets `*edited = 1` only when enabled and active. | **Zero** alloc, **zero** mutex, **zero** TS3 SDK calls |
+| **TS3 Capture Audio Thread** (`onEditCapturedVoiceDataEvent`) | Reads outgoing `EnhancerParams` via wait-free `outgoingSeq_` SeqLock, processes `OutgoingChain()`, sets bit 0 (`*edited |= 1`) only when enabled while preserving bit 1 (`0x2` transmit flag). | **Zero** alloc, **zero** mutex, **zero** TS3 SDK calls |
 | **Control / Qt Thread** | Handles join/leave/rename/tab events, maps `CLIENT_UNIQUE_IDENTIFIER` to slots, triggers non-blocking UI refresh messages. | Control mutex only |
 | **Dedicated Win32 UI Thread** (`UiThread`) | Owns dual-mode **Incoming Users** / **My Microphone** console, polls `MeterSnapshot` atomics at 20 Hz, persists `settings.json` atomically. | Never blocks TeamSpeak's Qt thread |
 
