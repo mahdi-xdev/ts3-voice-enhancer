@@ -58,6 +58,26 @@ target_include_directories(ts3ve_dsp PUBLIC
 )
 ts3ve_configure_target(ts3ve_dsp)
 
+# Core native services (helpers, logger, zero-dependency JSON, persistent settings)
+add_library(ts3ve_core STATIC
+    src/common/Utf8.cpp
+    src/common/Win32Helpers.cpp
+    src/common/Logger.cpp
+    src/settings/MiniJson.cpp
+    src/settings/Settings.cpp
+    src/settings/SettingsStore.cpp
+)
+target_include_directories(ts3ve_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_link_libraries(ts3ve_core PUBLIC
+    ts3ve_dsp
+    user32
+    shell32
+    ole32
+)
+ts3ve_configure_target(ts3ve_core)
+
 if(TS3VE_BUILD_TESTS)
     enable_testing()
 
@@ -65,4 +85,14 @@ if(TS3VE_BUILD_TESTS)
     target_link_libraries(ts3ve_dsp_tests PRIVATE ts3ve_dsp)
     ts3ve_configure_target(ts3ve_dsp_tests)
     add_test(NAME DspTests COMMAND ts3ve_dsp_tests)
+
+    add_executable(ts3ve_json_tests tests/MiniJsonTests.cpp)
+    target_link_libraries(ts3ve_json_tests PRIVATE ts3ve_core)
+    ts3ve_configure_target(ts3ve_json_tests)
+    add_test(NAME MiniJsonTests COMMAND ts3ve_json_tests)
+
+    add_executable(ts3ve_settings_tests tests/SettingsTests.cpp)
+    target_link_libraries(ts3ve_settings_tests PRIVATE ts3ve_core)
+    ts3ve_configure_target(ts3ve_settings_tests)
+    add_test(NAME SettingsTests COMMAND ts3ve_settings_tests)
 endif()
