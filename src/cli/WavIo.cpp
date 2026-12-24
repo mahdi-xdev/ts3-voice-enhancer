@@ -1,12 +1,37 @@
 #include "cli/WavIo.h"
 
+#if defined(_WIN32)
+#include <Windows.h>
+#endif
+
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <limits>
 
 namespace ts3ve::wav {
 
 namespace {
+
+std::filesystem::path ToFsPath(const std::string& utf8Path) {
+#if defined(_WIN32)
+    if (utf8Path.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(
+        CP_UTF8, 0, utf8Path.data(), static_cast<int>(utf8Path.size()), nullptr, 0);
+    if (needed <= 0) {
+        return std::filesystem::path(utf8Path);
+    }
+    std::wstring wide(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(
+        CP_UTF8, 0, utf8Path.data(), static_cast<int>(utf8Path.size()), wide.data(), needed);
+    return std::filesystem::path(wide);
+#else
+    return std::filesystem::path(utf8Path);
+#endif
+}
 
 std::uint16_t ReadU16(const unsigned char* p) noexcept {
     return static_cast<std::uint16_t>(p[0] | (p[1] << 8));
@@ -41,7 +66,15 @@ void WriteU32(std::ofstream& out, std::uint32_t v) {
 
 bool ReadWavPcm16(const std::string& path, WavData& out, std::string* outError) {
     out = WavData{};
-    std::ifstream file(path, std::ios::binary);
+    std::error_code ec;
+    const auto fsPath = ToFsPath(path);
+    const auto totalFileSize = std::filesystem::file_size(fsPath, ec);
+    if (ec) {
+        if (outError) *outError = "Cannot access input WAV file.";
+        return false;
+    }
+
+    std::ifstream file(fsPath, std::ios::binary);
     if (!file.is_open()) {
         if (outError) *outError = "Cannot open input WAV file.";
         return false;
@@ -68,8 +101,14 @@ bool ReadWavPcm16(const std::string& path, WavData& out, std::string* outError) 
             break;
         }
         const std::uint32_t chunkSize = ReadU32(chunkHdr + 4);
+        const auto curPos = file.tellg();
+        if (curPos < 0 || static_cast<std::uintmax_t>(curPos) + chunkSize > totalFileSize) {
+            if (outError) *outError = "Corrupt WAV chunk exceeds file size.";
+            return false;
+        }
+
         if (std::memcmp(chunkHdr, "fmt ", 4) == 0) {
-            if (chunkSize < 16) {
+            if (chunkSize < 16 || chunkSize > 4096) {
                 if (outError) *outError = "Invalid fmt chunk size.";
                 return false;
             }
@@ -96,11 +135,18 @@ bool ReadWavPcm16(const std::string& path, WavData& out, std::string* outError) 
             hasData = true;
         } else {
             file.seekg(static_cast<std::streamoff>(chunkSize), std::ios::cur);
+            if (file.fail()) {
+                if (outError) *outError = "Failed skipping WAV metadata chunk.";
+                return false;
+            }
         }
 
         // RIFF chunks are word-aligned (2-byte boundary).
         if ((chunkSize & 1u) != 0u) {
-            file.seekg(1, std::ios::cur);
+            const auto afterPos = file.tellg();
+            if (afterPos >= 0 && static_cast<std::uintmax_t>(afterPos) < totalFileSize) {
+                file.seekg(1, std::ios::cur);
+            }
         }
     }
 
@@ -116,15 +162,25 @@ bool ReadWavPcm16(const std::string& path, WavData& out, std::string* outError) 
         if (outError) *outError = "Unsupported channel count or sample rate.";
         return false;
     }
+    if (out.samples.size() % out.channels != 0) {
+        if (outError) *outError = "WAV data chunk is not aligned to whole multi-channel frames.";
+        return false;
+    }
     return true;
 }
 
 bool WriteWavPcm16(const std::string& path, const WavData& data, std::string* outError) {
-    if (data.channels == 0 || data.sampleRate == 0) {
+    if (data.channels == 0 || data.channels > 8 || data.sampleRate == 0) {
         if (outError) *outError = "Invalid WAV format metadata.";
         return false;
     }
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    constexpr std::size_t kMaxSamples = 128u * 1024u * 1024u;
+    if (data.samples.size() > kMaxSamples || data.samples.size() % data.channels != 0) {
+        if (outError) *outError = "WAV buffer size exceeds limit or is misaligned.";
+        return false;
+    }
+
+    std::ofstream file(ToFsPath(path), std::ios::binary | std::ios::trunc);
     if (!file.is_open()) {
         if (outError) *outError = "Cannot open output WAV file for writing.";
         return false;

@@ -125,7 +125,34 @@ struct MeterSnapshot {
     float gateAttenuationDb = 0.0f;    // <= 0 dB
     std::uint64_t processedFrames = 0;
     std::uint64_t lastActiveTickMs = 0;
+    std::uint64_t lastCallbackTickMs = 0;
 };
+
+// Smoothly decays transient level/reduction bars when TeamSpeak stops sending
+// voice packets for an idle speaker, preventing frozen meters in the UI.
+inline void DecayMetersForIdle(MeterSnapshot& m,
+                               std::uint64_t nowTickMs,
+                               std::uint64_t holdMs = 120) noexcept {
+    if (nowTickMs == 0 || m.lastCallbackTickMs == 0 || nowTickMs <= m.lastCallbackTickMs) {
+        return;
+    }
+    const std::uint64_t elapsedMs = nowTickMs - m.lastCallbackTickMs;
+    if (elapsedMs <= holdMs) {
+        return;
+    }
+    const float decaySec = static_cast<float>(elapsedMs - holdMs) * 0.001f;
+    const float levelDropDb = decaySec * 55.0f; // 55 dB/s smooth VU falloff
+    const float grDropDb = decaySec * 36.0f;
+
+    m.inputRmsDb = std::max(kMinDb, m.inputRmsDb - levelDropDb);
+    m.outputRmsDb = std::max(kMinDb, m.outputRmsDb - levelDropDb);
+    m.peakDb = std::max(kMinDb, m.peakDb - levelDropDb);
+    m.gainReductionDb = std::min(0.0f, m.gainReductionDb + grDropDb);
+    m.compressorGrDb = std::min(0.0f, m.compressorGrDb + grDropDb);
+    m.deEsserGrDb = std::min(0.0f, m.deEsserGrDb + grDropDb);
+    m.noiseReductionDb = std::min(0.0f, m.noiseReductionDb + grDropDb);
+    m.gateAttenuationDb = std::min(0.0f, m.gateAttenuationDb + grDropDb);
+}
 
 struct MeterAtomic {
     std::atomic<float> inputRmsDb{kMinDb};
@@ -140,6 +167,7 @@ struct MeterAtomic {
     std::atomic<float> gateAttenuationDb{0.0f};
     std::atomic<std::uint64_t> processedFrames{0};
     std::atomic<std::uint64_t> lastActiveTickMs{0};
+    std::atomic<std::uint64_t> lastCallbackTickMs{0};
 
     void Reset() noexcept {
         inputRmsDb.store(kMinDb, std::memory_order_relaxed);
@@ -154,6 +182,7 @@ struct MeterAtomic {
         gateAttenuationDb.store(0.0f, std::memory_order_relaxed);
         processedFrames.store(0, std::memory_order_relaxed);
         lastActiveTickMs.store(0, std::memory_order_relaxed);
+        lastCallbackTickMs.store(0, std::memory_order_relaxed);
     }
 
     MeterSnapshot Snapshot() const noexcept {
@@ -170,6 +199,7 @@ struct MeterAtomic {
         s.gateAttenuationDb = gateAttenuationDb.load(std::memory_order_relaxed);
         s.processedFrames = processedFrames.load(std::memory_order_relaxed);
         s.lastActiveTickMs = lastActiveTickMs.load(std::memory_order_relaxed);
+        s.lastCallbackTickMs = lastCallbackTickMs.load(std::memory_order_relaxed);
         return s;
     }
 };

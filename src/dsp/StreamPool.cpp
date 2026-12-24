@@ -274,15 +274,17 @@ bool StreamPool::ProcessOutgoingPcm16(std::int16_t* samples,
     }
 
     const EnhancerParams effective = outgoingCachedParams_;
-    // Only invoke DSP & mark edited when enabled (never alter mic unexpectedly when off).
-    if (!effective.enabled) {
+    const bool wasWetBefore = (outgoingChain_.WetMix() > 1.0e-4f);
+    // When disabled and fade-out finished, leave capture buffer completely untouched (*edited = 0).
+    if (!effective.enabled && !wasWetBefore) {
         outgoingBusy_.clear(std::memory_order_release);
         return false;
     }
 
     outgoingChain_.ProcessPcm16(samples, frameCount, channels, effective, nowTickMs);
+    const bool modifiedBuffer = effective.enabled || wasWetBefore || (outgoingChain_.WetMix() > 1.0e-4f);
     outgoingBusy_.clear(std::memory_order_release);
-    return !effective.bypass;
+    return modifiedBuffer;
 }
 
 void StreamPool::BeginOutgoingCalibration(int sampleFrames) noexcept {

@@ -20,8 +20,9 @@ public:
     void Reset() noexcept;
 
     // Processes one linked frame power sample (mean squared across channels).
+    // If gateOpen is false, upward boosting is inhibited so gated noise cannot lift gain.
     // Returns linear gain multiplier.
-    float ProcessPower(float linkedPower) noexcept;
+    float ProcessPower(float linkedPower, bool gateOpen = true) noexcept;
 
     float CurrentGainDb() const noexcept { return currentGainDb_; }
     float EstimatedRmsDb() const noexcept { return LinearToDb(std::sqrt(std::max(0.0f, rmsPower_))); }

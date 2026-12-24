@@ -58,6 +58,7 @@ void SpectralDenoiser::Reset() noexcept {
     hopPos_ = 0;
     noiseInitialized_ = false;
     initFramesSeen_ = 0;
+    lastChannels_ = 0;
     lastReductionDb_ = 0.0f;
     lastNoiseFloorDb_ = kMinDb;
     calibSamplesRemaining_.store(0, std::memory_order_relaxed);
@@ -299,6 +300,12 @@ void SpectralDenoiser::ProcessFrame(float* frame, int channels) noexcept {
     if (!frame || channels <= 0 || channels > static_cast<int>(kMaxStftChannels)) {
         return;
     }
+    if (lastChannels_ != 0 && lastChannels_ != channels) {
+        const int savedCalib = calibSamplesRemaining_.load(std::memory_order_relaxed);
+        Reset();
+        calibSamplesRemaining_.store(savedCalib, std::memory_order_relaxed);
+    }
+    lastChannels_ = channels;
 
     for (int c = 0; c < channels; ++c) {
         auto& state = ch_[static_cast<std::size_t>(c)];

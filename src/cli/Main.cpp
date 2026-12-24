@@ -3,12 +3,14 @@
 #include "dsp/VoiceChain.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 using namespace ts3ve;
@@ -101,11 +103,26 @@ int main(int argc, char** argv) {
         } else if (arg == "--out" && i + 1 < argc) {
             outPath = argv[++i];
         } else if (arg == "--preset" && i + 1 < argc) {
-            preset = dsp::PresetFromKey(argv[++i]);
+            const std::string_view key(argv[++i]);
+            preset = dsp::PresetFromKey(key);
+            if (key != dsp::PresetToKey(preset)) {
+                std::fprintf(stderr, "Unknown preset '%.*s'.\n", static_cast<int>(key.size()), key.data());
+                PrintUsage();
+                return EXIT_FAILURE;
+            }
         } else if (arg == "--denoise" && i + 1 < argc) {
+            const std::string_view valStr(argv[++i]);
+            float parsedVal = 0.0f;
+            const auto res = std::from_chars(valStr.data(), valStr.data() + valStr.size(), parsedVal);
+            if (res.ec != std::errc{} || res.ptr != valStr.data() + valStr.size()
+                || !std::isfinite(parsedVal) || parsedVal < 0.0f || parsedVal > 1.0f) {
+                std::fprintf(stderr, "Invalid --denoise number '%.*s' (expected 0.0 to 1.0).\n",
+                             static_cast<int>(valStr.size()), valStr.data());
+                return EXIT_FAILURE;
+            }
             overrideDenoise = true;
             denoiseOn = true;
-            denoiseStrength = std::clamp(static_cast<float>(std::atof(argv[++i])), 0.0f, 1.0f);
+            denoiseStrength = parsedVal;
         } else if (arg == "--no-denoise") {
             overrideDenoise = true;
             denoiseOn = false;

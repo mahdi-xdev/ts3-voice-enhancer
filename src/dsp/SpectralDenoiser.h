@@ -74,6 +74,7 @@ private:
     std::atomic<int> calibSamplesRemaining_{0};
     bool noiseInitialized_ = false;
     int initFramesSeen_ = 0;
+    int lastChannels_ = 0;
 
     std::size_t hopPos_ = 0;
 

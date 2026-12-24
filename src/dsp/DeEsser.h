@@ -34,6 +34,7 @@ private:
 
     float envelope_ = 0.0f;
     float smoothedGrDb_ = 0.0f;
+    bool activeForSampleRate_ = true;
     BiquadFilter sibilanceBand_;
 };
 

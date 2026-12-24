@@ -22,7 +22,16 @@ void DeEsser::Configure(double sampleRate,
     thresholdDb_ = ClampFinite(thresholdDbfs, -45.0f, -10.0f, -26.0f);
     maxCutDb_ = ClampFinite(maxCutDb, -16.0f, 0.0f, -7.0f);
 
-    sibilanceBand_.SetBandPass(sr, ClampFinite(centerHz, 4000.0f, 9500.0f, 6200.0f), 1.6f);
+    const float clampedCenter = ClampFinite(centerHz, 4000.0f, 9500.0f, 6200.0f);
+    if (static_cast<double>(clampedCenter) >= sr * 0.45) {
+        // Sample rate too low to represent the sibilance band without hitting vowels.
+        activeForSampleRate_ = false;
+        sibilanceBand_.SetBypass();
+        smoothedGrDb_ = 0.0f;
+        return;
+    }
+    activeForSampleRate_ = true;
+    sibilanceBand_.SetBandPass(sr, clampedCenter, 1.6f);
 
     envAttackCoeff_ = TimeCoeff(sr, 0.001f);
     envReleaseCoeff_ = TimeCoeff(sr, 0.025f);
@@ -37,7 +46,8 @@ void DeEsser::Reset() noexcept {
 }
 
 void DeEsser::ProcessFrame(float* frame, int channels) noexcept {
-    if (!frame || channels <= 0 || channels > kMaxChannels) {
+    if (!frame || channels <= 0 || channels > kMaxChannels || !activeForSampleRate_) {
+        smoothedGrDb_ = 0.0f;
         return;
     }
 

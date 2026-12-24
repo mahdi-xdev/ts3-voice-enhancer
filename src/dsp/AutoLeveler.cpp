@@ -25,7 +25,7 @@ void AutoLeveler::Configure(double sampleRate,
     maxBoostDb_ = ClampFinite(maxBoostDb, 0.0f, 18.0f, 8.0f);
     maxCutDb_ = ClampFinite(maxCutDb, -24.0f, 0.0f, -14.0f);
 
-    const float floorDb = ClampFinite(activityFloorDbfs, -62.0f, -28.0f, -48.0f);
+    const float floorDb = ClampFinite(activityFloorDbfs, -64.0f, -22.0f, -48.0f);
     const float floorLin = DbToLinear(floorDb);
     activityFloorPower_ = floorLin * floorLin;
 
@@ -40,14 +40,14 @@ void AutoLeveler::Reset() noexcept {
     currentGainDb_ = 0.0f;
 }
 
-float AutoLeveler::ProcessPower(float linkedPower) noexcept {
+float AutoLeveler::ProcessPower(float linkedPower, bool gateOpen) noexcept {
     const float p = std::max(0.0f, SanitizeSample(linkedPower));
     rmsPower_ = FlushDenormal(rmsCoeff_ * rmsPower_ + (1.0f - rmsCoeff_) * p);
 
     float desiredGainDb = 0.0f;
     float coeff = idleCoeff_;
 
-    if (rmsPower_ >= activityFloorPower_) {
+    if (gateOpen && rmsPower_ >= activityFloorPower_) {
         const float rmsDb = LinearToDb(std::sqrt(rmsPower_));
         desiredGainDb = std::clamp(targetRmsDb_ - rmsDb, maxCutDb_, maxBoostDb_);
         // If reducing gain (desiredGainDb < currentGainDb_), respond faster to avoid loud bursts.

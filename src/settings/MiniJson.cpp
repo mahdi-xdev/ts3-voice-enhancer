@@ -1,10 +1,10 @@
 #include "settings/MiniJson.h"
 
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <iomanip>
-#include <sstream>
+#include <system_error>
 
 namespace ts3ve::json {
 
@@ -216,10 +216,11 @@ private:
             }
         }
 
-        const std::string token(input_.substr(start, pos_ - start));
-        char* endPtr = nullptr;
-        const double num = std::strtod(token.c_str(), &endPtr);
-        if (!endPtr || *endPtr != '\0' || !std::isfinite(num)) {
+        const char* first = input_.data() + start;
+        const char* last = input_.data() + pos_;
+        double num = 0.0;
+        const auto fcRes = std::from_chars(first, last, num);
+        if (fcRes.ec != std::errc{} || fcRes.ptr != last || !std::isfinite(num)) {
             return Fail("Number out of finite double range.");
         }
         out = Value(num);
@@ -377,11 +378,21 @@ void WriteValue(std::string& out, const Value& v, int level, int indentSpaces) {
         if (!std::isfinite(d)) {
             out += "0";
         } else if (std::floor(d) == d && std::abs(d) < 9.0e15) {
-            out += std::to_string(static_cast<long long>(d));
+            char buf[32];
+            const auto res = std::to_chars(buf, buf + sizeof(buf), static_cast<long long>(d));
+            if (res.ec == std::errc{}) {
+                out.append(buf, static_cast<std::size_t>(res.ptr - buf));
+            } else {
+                out += "0";
+            }
         } else {
             char buf[64];
-            std::snprintf(buf, sizeof(buf), "%.6g", d);
-            out += buf;
+            const auto res = std::to_chars(buf, buf + sizeof(buf), d, std::chars_format::general, 6);
+            if (res.ec == std::errc{}) {
+                out.append(buf, static_cast<std::size_t>(res.ptr - buf));
+            } else {
+                out += "0";
+            }
         }
     } else if (v.IsString()) {
         WriteEscapedString(out, v.AsString());
