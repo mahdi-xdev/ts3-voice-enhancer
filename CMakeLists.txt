@@ -13,6 +13,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+include(FetchContent)
+
 option(TS3VE_BUILD_PLUGIN "Build TeamSpeak 3 native plugin DLL (Windows x64)" ON)
 option(TS3VE_BUILD_TESTS "Build standalone unit tests and DSP benchmarks" ON)
 
@@ -77,6 +79,51 @@ target_link_libraries(ts3ve_core PUBLIC
     ole32
 )
 ts3ve_configure_target(ts3ve_core)
+
+if(TS3VE_BUILD_PLUGIN)
+    set(TS3_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/ts3client-pluginsdk" CACHE PATH "Path to TeamSpeak 3 Client Plugin SDK")
+    if(NOT EXISTS "${TS3_SDK_DIR}/include/ts3_functions.h")
+        FetchContent_Declare(
+            ts3client_pluginsdk
+            GIT_REPOSITORY https://github.com/teamspeak/ts3client-pluginsdk.git
+            GIT_TAG        4aa90a53aa150cbf81e13bc97e68c0431b26499f
+        )
+        FetchContent_MakeAvailable(ts3client_pluginsdk)
+        set(TS3_SDK_DIR "${ts3client_pluginsdk_SOURCE_DIR}")
+    endif()
+
+    if(NOT EXISTS "${TS3_SDK_DIR}/include/ts3_functions.h")
+        message(FATAL_ERROR "TeamSpeak 3 Client Plugin SDK headers not found at ${TS3_SDK_DIR}/include")
+    endif()
+
+    add_library(ts3_voice_enhancer SHARED
+        src/teamspeak/TeamSpeakApiAdapter.cpp
+        src/plugin/ClientRegistry.cpp
+        src/plugin/PluginLifecycle.cpp
+        src/plugin/PluginExports.cpp
+        src/ui/UiThread.cpp
+        resources/ts3_voice_enhancer.rc
+    )
+    target_include_directories(ts3_voice_enhancer PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${TS3_SDK_DIR}/include"
+        "${TS3_SDK_DIR}/src"
+    )
+    target_link_libraries(ts3_voice_enhancer PRIVATE
+        ts3ve_core
+        comctl32
+        gdi32
+        user32
+        shell32
+        ole32
+        advapi32
+    )
+    ts3ve_configure_target(ts3_voice_enhancer)
+    set_target_properties(ts3_voice_enhancer PROPERTIES
+        OUTPUT_NAME "ts3_voice_enhancer"
+        PREFIX ""
+    )
+endif()
 
 if(TS3VE_BUILD_TESTS)
     enable_testing()
