@@ -91,9 +91,10 @@ int Initialize() {
         Logger::Instance().Warn("Lifecycle", "Failed to read settings.json: " + loadRes.errorMessage);
     }
 
-    // Apply loaded global state right away.
+    // Apply loaded global & outgoing state right away.
     const auto initialSettings = ctx->settingsStore.Snapshot();
     ctx->streamPool.SetGlobalState(initialSettings.globalEnabled, initialSettings.globalBypass);
+    ctx->streamPool.SetOutgoingParams(initialSettings.outgoingParams);
 
     UiThread* uiPtr = &ctx->uiThread;
     ctx->registry.SetNotifyCallback([uiPtr]() {
@@ -114,7 +115,7 @@ int Initialize() {
     g_audioPool.store(&ctx->streamPool, std::memory_order_release);
 
     g_context = std::move(ctx);
-    g_context->api.LogToTeamSpeak(TsLogLevel::Info, "TS3 Voice Enhancer initialized (v1.0.0: Incoming Per-User DSP).");
+    g_context->api.LogToTeamSpeak(TsLogLevel::Info, "TS3 Voice Enhancer initialized (v1.1.0: Studio Incoming + Outgoing DSP).");
     return 0;
 }
 
@@ -170,6 +171,9 @@ void HandleMenuItem(int menuType, int menuItemId, std::uint64_t selectedItemId, 
             case kMenuToggleBypass:
                 ctx->registry.ToggleGlobalBypass();
                 break;
+            case kMenuToggleMyMic:
+                ctx->registry.ToggleOutgoingEnabled();
+                break;
             default:
                 break;
         }
@@ -201,6 +205,23 @@ void ProcessIncomingAudio(std::uint64_t schId,
     g_audioInFlight.fetch_add(1, std::memory_order_acq_rel);
     if (auto* pool = g_audioPool.load(std::memory_order_acquire)) {
         pool->ProcessPlaybackPcm16(schId, clientId, samples, sampleCount, channels, win32::GetMonotonicTickMs());
+    }
+    g_audioInFlight.fetch_sub(1, std::memory_order_release);
+}
+
+void ProcessOutgoingAudio(std::uint64_t schId,
+                          std::int16_t* samples,
+                          int sampleCount,
+                          int channels,
+                          int* edited) noexcept {
+    (void)schId;
+    g_audioInFlight.fetch_add(1, std::memory_order_acq_rel);
+    if (auto* pool = g_audioPool.load(std::memory_order_acquire)) {
+        if (pool->ProcessOutgoingPcm16(samples, sampleCount, channels, win32::GetMonotonicTickMs())) {
+            if (edited) {
+                *edited = 1;
+            }
+        }
     }
     g_audioInFlight.fetch_sub(1, std::memory_order_release);
 }

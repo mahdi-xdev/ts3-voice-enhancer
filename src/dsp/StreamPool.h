@@ -51,7 +51,15 @@ public:
     MeterSnapshot GetSlotMeters(int slotIndex) const noexcept;
     bool IsSlotActive(int slotIndex) const noexcept;
 
-    // Reserved shared chain for v1.1 outgoing microphone processing.
+    // Outgoing microphone processing (v1.1: shared VoiceChain, wait-free SeqLock).
+    void SetOutgoingParams(const EnhancerParams& params) noexcept;
+    bool ProcessOutgoingPcm16(std::int16_t* samples,
+                              int frameCount,
+                              int channels,
+                              std::uint64_t nowTickMs = 0) noexcept;
+    void BeginOutgoingCalibration(int sampleFrames) noexcept;
+    bool IsOutgoingCalibrating() const noexcept;
+    MeterSnapshot GetOutgoingMeters() const noexcept;
     VoiceChain& OutgoingChain() noexcept { return outgoingChain_; }
 
 private:
@@ -92,6 +100,11 @@ private:
     // Still strictly zero allocation during audio callbacks.
     std::unique_ptr<std::array<StreamSlot, kMaxStreamSlots>> slots_;
 
+    // Lock-free outgoing microphone slot (v1.1).
+    std::atomic<std::uint32_t> outgoingSeq_{0};
+    std::atomic_flag outgoingBusy_ = ATOMIC_FLAG_INIT;
+    EnhancerParams outgoingParams_{};
+    EnhancerParams outgoingCachedParams_{};
     VoiceChain outgoingChain_;
 };
 

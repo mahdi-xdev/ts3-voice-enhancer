@@ -26,6 +26,10 @@ void TestRoundTripAndUidResolution() {
     AppSettings s = MakeDefaultSettings();
     s.globalBypass = true;
     s.defaultParams = dsp::GetPresetParams(dsp::PresetId::Studio);
+    s.outgoingParams = dsp::GetPresetParams(dsp::PresetId::Broadcast);
+    s.outgoingParams.enabled = true;
+    s.outgoingParams.denoiseStrength = 0.85f;
+    s.outgoingParams.warmthGainDb = 2.5f;
 
     UserProfile prof;
     prof.displayNameHint = "علی";
@@ -40,6 +44,10 @@ void TestRoundTripAndUidResolution() {
     Check(DeserializeSettings(text, loaded, &err), "Serialized settings must deserialize cleanly");
     Check(loaded.globalBypass == true, "globalBypass must round-trip");
     Check(loaded.defaultParams.preset == dsp::PresetId::Studio, "Default preset must round-trip");
+    Check(loaded.outgoingParams.preset == dsp::PresetId::Broadcast, "Outgoing preset must round-trip");
+    Check(loaded.outgoingParams.enabled == true, "Outgoing enabled must round-trip");
+    Check(std::abs(loaded.outgoingParams.denoiseStrength - 0.85f) < 1e-3f, "Outgoing denoiseStrength must round-trip");
+    Check(std::abs(loaded.outgoingParams.warmthGainDb - 2.5f) < 1e-3f, "Outgoing warmthGainDb must round-trip");
 
     const auto resolvedKnown = ResolveParamsForUid(loaded, "uidBase64ABC==");
     Check(resolvedKnown.preset == dsp::PresetId::Custom, "Known UID should resolve custom profile");
@@ -47,6 +55,13 @@ void TestRoundTripAndUidResolution() {
 
     const auto resolvedUnknown = ResolveParamsForUid(loaded, "otherUid==");
     Check(resolvedUnknown.preset == dsp::PresetId::Studio, "Unknown UID should fall back to global defaults");
+
+    // Verify v1 JSON without outgoingParams upgrades cleanly with outgoing disabled.
+    const std::string v1Json = R"({"version":1,"globalEnabled":true,"defaultParams":{"preset":"natural"}})";
+    AppSettings upgraded;
+    Check(DeserializeSettings(v1Json, upgraded), "v1 settings schema should upgrade cleanly");
+    Check(upgraded.outgoingParams.enabled == false, "Upgraded v1 settings keep outgoing mic disabled initially");
+    Check(upgraded.outgoingParams.preset == dsp::PresetId::Broadcast, "Upgraded v1 settings pre-load Broadcast preset");
 }
 
 void TestOutOfRangeClamping() {

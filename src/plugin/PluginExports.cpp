@@ -122,7 +122,7 @@ PLUGINS_EXPORTDLL void ts3plugin_initMenus(struct PluginMenuItem*** menuItems, c
         if (!menuItems) {
             return;
         }
-        constexpr std::size_t kCount = 4;
+        constexpr std::size_t kCount = 5;
         auto** items = static_cast<struct PluginMenuItem**>(
             std::malloc(sizeof(struct PluginMenuItem*) * (kCount + 1)));
         if (!items) {
@@ -132,8 +132,9 @@ PLUGINS_EXPORTDLL void ts3plugin_initMenus(struct PluginMenuItem*** menuItems, c
         }
         items[0] = CreateMenuItem(PLUGIN_MENU_TYPE_GLOBAL, ts3ve::plugin::kMenuOpenSettings, ts3ve::strings::kMenuOpenSettings);
         items[1] = CreateMenuItem(PLUGIN_MENU_TYPE_GLOBAL, ts3ve::plugin::kMenuToggleBypass, ts3ve::strings::kMenuToggleBypass);
-        items[2] = CreateMenuItem(PLUGIN_MENU_TYPE_CLIENT, ts3ve::plugin::kMenuClientEdit,   ts3ve::strings::kMenuClientEdit);
-        items[3] = CreateMenuItem(PLUGIN_MENU_TYPE_CLIENT, ts3ve::plugin::kMenuClientReset,  ts3ve::strings::kMenuClientReset);
+        items[2] = CreateMenuItem(PLUGIN_MENU_TYPE_GLOBAL, ts3ve::plugin::kMenuToggleMyMic,  ts3ve::strings::kMenuToggleMyMic);
+        items[3] = CreateMenuItem(PLUGIN_MENU_TYPE_CLIENT, ts3ve::plugin::kMenuClientEdit,   ts3ve::strings::kMenuClientEdit);
+        items[4] = CreateMenuItem(PLUGIN_MENU_TYPE_CLIENT, ts3ve::plugin::kMenuClientReset,  ts3ve::strings::kMenuClientReset);
         items[kCount] = nullptr;
 
         *menuItems = items;
@@ -318,6 +319,22 @@ PLUGINS_EXPORTDLL void ts3plugin_onEditPlaybackVoiceDataEvent(uint64 serverConne
         reinterpret_cast<std::int16_t*>(samples),
         sampleCount,
         channels);
+}
+
+// High-frequency outgoing microphone capture callback (48 kHz, 16-bit PCM).
+// Runs after TeamSpeak's built-in capture preprocessors; sets *edited = 1 only
+// when outgoing enhancement is enabled and actively processed the buffer.
+PLUGINS_EXPORTDLL void ts3plugin_onEditCapturedVoiceDataEvent(uint64 serverConnectionHandlerID,
+                                                              short* samples,
+                                                              int sampleCount,
+                                                              int channels,
+                                                              int* edited) {
+    ts3ve::plugin::ProcessOutgoingAudio(
+        serverConnectionHandlerID,
+        reinterpret_cast<std::int16_t*>(samples),
+        sampleCount,
+        channels,
+        edited);
 }
 
 } // extern "C"

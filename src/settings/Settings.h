@@ -7,7 +7,7 @@
 
 namespace ts3ve::settings {
 
-constexpr int kSettingsSchemaVersion = 1;
+constexpr int kSettingsSchemaVersion = 2;
 
 struct UserProfile {
     std::string displayNameHint;
@@ -19,6 +19,7 @@ struct AppSettings {
     bool globalEnabled = true;
     bool globalBypass = false;
     dsp::EnhancerParams defaultParams{};
+    dsp::EnhancerParams outgoingParams{};
     std::map<std::string, UserProfile> userProfiles; // keyed by CLIENT_UNIQUE_IDENTIFIER
 };
 

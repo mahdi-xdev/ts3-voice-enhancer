@@ -15,6 +15,7 @@ ClientRegistry::ClientRegistry(TeamSpeakApiAdapter& api,
     : api_(api), store_(store), streamPool_(streamPool) {
     const auto s = store_.Snapshot();
     streamPool_.SetGlobalState(s.globalEnabled, s.globalBypass);
+    streamPool_.SetOutgoingParams(s.outgoingParams);
 }
 
 void ClientRegistry::SetNotifyCallback(std::function<void()> cb) {
@@ -36,11 +37,13 @@ void ClientRegistry::Notify() {
 void ClientRegistry::SyncStreamPoolGlobalLocked() {
     const auto s = store_.Snapshot();
     streamPool_.SetGlobalState(s.globalEnabled, s.globalBypass);
+    streamPool_.SetOutgoingParams(s.outgoingParams);
 }
 
 void ClientRegistry::ReapplyParamsLocked() {
     const auto settingsSnap = store_.Snapshot();
     streamPool_.SetGlobalState(settingsSnap.globalEnabled, settingsSnap.globalBypass);
+    streamPool_.SetOutgoingParams(settingsSnap.outgoingParams);
 
     for (auto& [schId, server] : servers_) {
         for (auto& [cid, client] : server.clients) {
@@ -226,6 +229,9 @@ RegistrySnapshot ClientRegistry::GetSnapshot() const {
     snap.globalEnabled = settingsSnap.globalEnabled;
     snap.globalBypass = settingsSnap.globalBypass;
     snap.defaultParams = settingsSnap.defaultParams;
+    snap.outgoingParams = settingsSnap.outgoingParams;
+    snap.outgoingMeters = streamPool_.GetOutgoingMeters();
+    snap.outgoingCalibrating = streamPool_.IsOutgoingCalibrating();
 
     std::lock_guard<std::mutex> lock(mutex_);
     snap.activeServerId = activeServerId_;
@@ -371,6 +377,41 @@ void ClientRegistry::ResetUserProfile(const std::string& uid, bool persist) {
         }
     }
     Notify();
+}
+
+void ClientRegistry::UpdateOutgoingParams(const dsp::EnhancerParams& params, bool persist) {
+    auto s = store_.Snapshot();
+    s.outgoingParams = params;
+    dsp::ClampEnhancerParams(s.outgoingParams);
+    store_.Replace(s);
+    streamPool_.SetOutgoingParams(s.outgoingParams);
+
+    if (persist) {
+        std::string err;
+        if (!store_.Save(&err)) {
+            Logger::Instance().Warn("Registry", "Failed to persist outgoing mic params: " + err);
+        }
+    }
+    Notify();
+}
+
+void ClientRegistry::ToggleOutgoingEnabled() {
+    auto s = store_.Snapshot();
+    s.outgoingParams.enabled = !s.outgoingParams.enabled;
+    UpdateOutgoingParams(s.outgoingParams, true);
+}
+
+void ClientRegistry::StartOutgoingCalibration() {
+    // 2 seconds at 48 kHz = 96,000 samples of room-noise learning.
+    streamPool_.BeginOutgoingCalibration(dsp::kDefaultSampleRate * 2);
+}
+
+dsp::MeterSnapshot ClientRegistry::GetOutgoingMeters() const noexcept {
+    return streamPool_.GetOutgoingMeters();
+}
+
+bool ClientRegistry::IsOutgoingCalibrating() const noexcept {
+    return streamPool_.IsOutgoingCalibrating();
 }
 
 bool ClientRegistry::SaveNow(std::string* outError) {

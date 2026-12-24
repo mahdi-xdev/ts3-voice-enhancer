@@ -16,6 +16,7 @@ enum MenuItemId : int {
     kMenuToggleBypass = 2,
     kMenuClientEdit   = 3,
     kMenuClientReset  = 4,
+    kMenuToggleMyMic  = 5,
 };
 
 void SetModuleInstance(HINSTANCE instance);
@@ -28,12 +29,18 @@ void Shutdown();
 void OpenSettings(const std::string& focusUid = {});
 void HandleMenuItem(int menuType, int menuItemId, std::uint64_t selectedItemId, std::uint64_t schId);
 
-// Race-free audio-thread entry point (zero mutex, zero allocation).
+// Race-free audio-thread entry points (zero mutex, zero allocation).
 void ProcessIncomingAudio(std::uint64_t schId,
                           anyID clientId,
                           std::int16_t* samples,
                           int sampleCount,
                           int channels) noexcept;
+
+void ProcessOutgoingAudio(std::uint64_t schId,
+                          std::int16_t* samples,
+                          int sampleCount,
+                          int channels,
+                          int* edited) noexcept;
 
 std::shared_ptr<PluginContext> AcquireContext();
 

@@ -444,6 +444,22 @@ void TestStreamPoolConcurrencyAndBenchmark() {
 
     pool.UnbindSlot(1, 42);
     Check(!pool.IsSlotActive(slot), "UnbindSlot should deactivate slot");
+
+    // Outgoing microphone path: disabled must return false and leave samples untouched.
+    EnhancerParams outP = GetPresetParams(PresetId::Broadcast);
+    outP.enabled = false;
+    pool.SetOutgoingParams(outP);
+    auto micBuf = frame;
+    Check(!pool.ProcessOutgoingPcm16(micBuf.data(), 960, 1, 100), "Disabled outgoing mic must return edited=false");
+    Check(micBuf == frame, "Disabled outgoing mic must not alter samples");
+
+    outP.enabled = true;
+    pool.SetOutgoingParams(outP);
+    Check(pool.ProcessOutgoingPcm16(micBuf.data(), 960, 1, 120), "Enabled outgoing mic must return edited=true");
+    Check(pool.GetOutgoingMeters().processedFrames == 960, "Outgoing mic meters should track processed frames");
+
+    pool.BeginOutgoingCalibration(48000);
+    Check(pool.IsOutgoingCalibrating(), "Outgoing calibration should become active");
 }
 
 } // namespace

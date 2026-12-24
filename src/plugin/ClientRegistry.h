@@ -39,6 +39,9 @@ struct RegistrySnapshot {
     bool globalEnabled = true;
     bool globalBypass = false;
     dsp::EnhancerParams defaultParams{};
+    dsp::EnhancerParams outgoingParams{};
+    dsp::MeterSnapshot outgoingMeters{};
+    bool outgoingCalibrating = false;
     std::vector<ClientView> clients;
     std::vector<SavedProfileView> savedProfiles;
 };
@@ -77,6 +80,14 @@ public:
                            const dsp::EnhancerParams& params,
                            bool persist = true);
     void ResetUserProfile(const std::string& uid, bool persist = true);
+
+    // Outgoing microphone studio controls (v1.1).
+    void UpdateOutgoingParams(const dsp::EnhancerParams& params, bool persist = true);
+    void ToggleOutgoingEnabled();
+    void StartOutgoingCalibration();
+    dsp::MeterSnapshot GetOutgoingMeters() const noexcept;
+    bool IsOutgoingCalibrating() const noexcept;
+
     bool SaveNow(std::string* outError = nullptr);
 
     // Helper for context menu: returns UID and nickname for a clientId on schId.

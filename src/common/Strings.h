@@ -9,6 +9,7 @@ inline constexpr const char* kPluginDescription =
 
 inline constexpr const char* kMenuOpenSettings = "Open Voice Enhancer...";
 inline constexpr const char* kMenuToggleBypass = "Toggle Global A/B Bypass";
+inline constexpr const char* kMenuToggleMyMic  = "Toggle My Mic Enhancer";
 inline constexpr const char* kMenuClientEdit   = "Voice Enhancer: Configure User...";
 inline constexpr const char* kMenuClientReset  = "Voice Enhancer: Reset User Profile";
 

@@ -13,6 +13,9 @@ StreamPool::StreamPool(double sampleRate)
         slot.params = GetPresetParams(PresetId::Natural);
         slot.cachedParams = slot.params;
     }
+    outgoingParams_ = GetPresetParams(PresetId::Broadcast);
+    outgoingParams_.enabled = false;
+    outgoingCachedParams_ = outgoingParams_;
 }
 
 void StreamPool::SetGlobalState(bool enabled, bool bypass) noexcept {
@@ -235,6 +238,63 @@ bool StreamPool::IsSlotActive(int slotIndex) const noexcept {
         return false;
     }
     return (*slots_)[static_cast<std::size_t>(slotIndex)].active.load(std::memory_order_acquire);
+}
+
+void StreamPool::SetOutgoingParams(const EnhancerParams& params) noexcept {
+    EnhancerParams clamped = params;
+    ClampEnhancerParams(clamped);
+
+    std::lock_guard<std::mutex> lock(controlMutex_);
+    const std::uint32_t seq = outgoingSeq_.load(std::memory_order_relaxed);
+    outgoingSeq_.store(seq + 1, std::memory_order_release);
+    std::atomic_thread_fence(std::memory_order_release);
+    outgoingParams_ = clamped;
+    outgoingSeq_.store(seq + 2, std::memory_order_release);
+}
+
+bool StreamPool::ProcessOutgoingPcm16(std::int16_t* samples,
+                                      int frameCount,
+                                      int channels,
+                                      std::uint64_t nowTickMs) noexcept {
+    if (!samples || frameCount <= 0 || channels <= 0 || channels > kMaxChannels) {
+        return false;
+    }
+
+    if (outgoingBusy_.test_and_set(std::memory_order_acquire)) {
+        return false;
+    }
+
+    const std::uint32_t seq1 = outgoingSeq_.load(std::memory_order_acquire);
+    if ((seq1 & 1u) == 0u) {
+        const EnhancerParams candidate = outgoingParams_;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (outgoingSeq_.load(std::memory_order_relaxed) == seq1) {
+            outgoingCachedParams_ = candidate;
+        }
+    }
+
+    const EnhancerParams effective = outgoingCachedParams_;
+    // Only invoke DSP & mark edited when enabled (never alter mic unexpectedly when off).
+    if (!effective.enabled) {
+        outgoingBusy_.clear(std::memory_order_release);
+        return false;
+    }
+
+    outgoingChain_.ProcessPcm16(samples, frameCount, channels, effective, nowTickMs);
+    outgoingBusy_.clear(std::memory_order_release);
+    return !effective.bypass;
+}
+
+void StreamPool::BeginOutgoingCalibration(int sampleFrames) noexcept {
+    outgoingChain_.BeginNoiseCalibration(sampleFrames);
+}
+
+bool StreamPool::IsOutgoingCalibrating() const noexcept {
+    return outgoingChain_.IsCalibratingNoise();
+}
+
+MeterSnapshot StreamPool::GetOutgoingMeters() const noexcept {
+    return outgoingChain_.GetMeters();
 }
 
 } // namespace ts3ve::dsp
