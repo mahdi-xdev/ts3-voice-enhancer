@@ -42,3 +42,27 @@ function(ts3ve_configure_target target_name)
         target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endfunction()
+
+# Shared pure C++17 DSP core (zero TeamSpeak SDK dependency, reusable for v1.1 outgoing mic)
+add_library(ts3ve_dsp STATIC
+    src/dsp/DspPresets.cpp
+    src/dsp/BiquadFilter.cpp
+    src/dsp/NoiseGate.cpp
+    src/dsp/AutoLeveler.cpp
+    src/dsp/SoftLimiter.cpp
+    src/dsp/VoiceChain.cpp
+    src/dsp/StreamPool.cpp
+)
+target_include_directories(ts3ve_dsp PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+ts3ve_configure_target(ts3ve_dsp)
+
+if(TS3VE_BUILD_TESTS)
+    enable_testing()
+
+    add_executable(ts3ve_dsp_tests tests/DspTests.cpp)
+    target_link_libraries(ts3ve_dsp_tests PRIVATE ts3ve_dsp)
+    ts3ve_configure_target(ts3ve_dsp_tests)
+    add_test(NAME DspTests COMMAND ts3ve_dsp_tests)
+endif()
