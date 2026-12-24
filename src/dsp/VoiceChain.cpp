@@ -153,13 +153,10 @@ void VoiceChain::ProcessFloat(float* interleaved,
 
                 float s = x * inputGainLinear_;
                 s = hpf_.ProcessSample(s, c);
-                s = warmth_.ProcessSample(s, c);
-                s = deMud_.ProcessSample(s, c);
-                s = clarity_.ProcessSample(s, c);
-                s = lpf_.ProcessSample(s, c);
                 wet[static_cast<std::size_t>(c)] = s;
             }
 
+            // Studio signal order: remove rumble & noise FIRST, then gate, then shape tone/EQ.
             if (appliedParams_.denoiseEnabled && channels <= static_cast<int>(SpectralDenoiser::kMaxStftChannels)) {
                 denoiser_.ProcessFrame(wet.data(), channels);
                 minNoiseRedDb = std::min(minNoiseRedDb, denoiser_.LastReductionDb());
@@ -182,7 +179,12 @@ void VoiceChain::ProcessFloat(float* interleaved,
             }
 
             for (int c = 0; c < channels; ++c) {
-                wet[static_cast<std::size_t>(c)] = SanitizeSample(wet[static_cast<std::size_t>(c)] * gateGain);
+                float s = SanitizeSample(wet[static_cast<std::size_t>(c)] * gateGain);
+                s = warmth_.ProcessSample(s, c);
+                s = deMud_.ProcessSample(s, c);
+                s = clarity_.ProcessSample(s, c);
+                s = lpf_.ProcessSample(s, c);
+                wet[static_cast<std::size_t>(c)] = s;
             }
 
             if (appliedParams_.deEsserEnabled) {

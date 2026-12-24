@@ -291,7 +291,7 @@ EnhancerParams GetPresetParams(PresetId preset) noexcept {
             p.compressorEnabled = true;
             p.compThresholdDbfs = -19.0f;
             p.compRatio = 3.8f;
-            p.compMakeupDb = 3.0f;
+            p.compMakeupDb = 1.5f;
             p.limiterEnabled = true;
             p.limiterCeilingDbfs = -1.0f;
             p.limiterLookaheadMs = 2.5f;

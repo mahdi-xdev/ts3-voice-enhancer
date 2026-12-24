@@ -16,6 +16,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(FetchContent)
 
 option(TS3VE_BUILD_PLUGIN "Build TeamSpeak 3 native plugin DLL (Windows x64)" ON)
+option(TS3VE_BUILD_CLI "Build offline WAV voice enhancement CLI tool" ON)
 option(TS3VE_BUILD_TESTS "Build standalone unit tests and DSP benchmarks" ON)
 
 function(ts3ve_configure_target target_name)
@@ -129,6 +130,15 @@ if(TS3VE_BUILD_PLUGIN)
     )
 endif()
 
+if(TS3VE_BUILD_CLI)
+    add_executable(ts3ve_cli
+        src/cli/WavIo.cpp
+        src/cli/Main.cpp
+    )
+    target_link_libraries(ts3ve_cli PRIVATE ts3ve_dsp)
+    ts3ve_configure_target(ts3ve_cli)
+endif()
+
 if(TS3VE_BUILD_TESTS)
     enable_testing()
 
@@ -146,4 +156,8 @@ if(TS3VE_BUILD_TESTS)
     target_link_libraries(ts3ve_settings_tests PRIVATE ts3ve_core)
     ts3ve_configure_target(ts3ve_settings_tests)
     add_test(NAME SettingsTests COMMAND ts3ve_settings_tests)
+
+    if(TS3VE_BUILD_CLI)
+        add_test(NAME CliSelfTest COMMAND ts3ve_cli --self-test --preset broadcast --out "${CMAKE_CURRENT_BINARY_DIR}/cli_selftest_out.wav")
+    endif()
 endif()
