@@ -1,0 +1,42 @@
+# Build outputs
+build/
+out/
+bin/
+lib/
+
+# IDE & editor state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+
+# Compiled binaries & symbols
+*.pdb
+*.ilk
+*.obj
+*.o
+*.dll
+*.lib
+*.exp
+*.exe
+*.aps
+*.res
+
+# Runtime user data, logs & backups
+*.log
+*.bak
+*.tmp
+settings.json
+
+# Secrets & certificates (defense in depth)
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*credentials*
+*secret*
